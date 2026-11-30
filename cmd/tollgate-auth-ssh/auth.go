@@ -71,6 +71,21 @@ func processSSHLlocal(deps *SSHDependencies, username string, tokenData *cashu.T
 		}
 	}
 
+	// Only sat is priceable here: RateSecPerSat is a sats-to-seconds constant,
+	// so any other unit (the OCPI path mints --unit eur) would be silently
+	// reinterpreted as sats and grant badly wrong access time. Checked before
+	// Verify/Redeem, since Redeem spends the proofs.
+	if !cashu.IsAcceptedUnit(tokenData.Unit) {
+		return AuthDecision{
+			Accept:    false,
+			Error:     fmt.Sprintf("unsupported token unit %q (accepted: %s)", tokenData.Unit, cashu.AcceptedUnitsList()),
+			TokenData: tokenData,
+			TokenHash: thash,
+			Guest:     guest,
+			LogMsg:    fmt.Sprintf("Reject: unsupported unit %q (accepted: %s), amount=%d", tokenData.Unit, cashu.AcceptedUnitsList(), tokenData.Amount),
+		}
+	}
+
 	ok, msg := deps.Verifier.Verify(tokenData)
 	if !ok {
 		return AuthDecision{
