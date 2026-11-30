@@ -43,6 +43,22 @@ of ~30 registry presets. radius-nas IS reachable via profile/builder.py:595
 test_use_case_transport_sweep.py REQUIRED_PARAMS. Said so on #924 and offered to
 add a named flow entry if one is actually wanted.
 
+## PHASE 1 EXIT GATE: MEASURED GREEN (this turn)
+  pr/fund-path-receipt   build=0 test=0 fails=0 race=0
+  pr/rate-single-source  build=0 test=0 fails=0 race=0
+  pr/receive-journal     build=0 test=0 fails=0 race=0
+  pr/unit-allowlist      build=0 test=0 fails=0 race=0
+  pr/replay-guard-claim  build=0 test=0 fails=0 (docs-only)
+  baseline clean main:   build=0 test=0
+  Caveat: -race ./internal/auth/ flakes in TestSessionStoreConcurrent = the
+  non-atomic Sessions.Save defect itself (#42). 3/3 clean on #61's branch.
+
+## conwrt #924 additions
+- 63685489: Rust shell-safety gate at profiles.rs:1312 had NO test; golden passes
+  with the guard deleted. Added rejection test, mutation-proven.
+- packages_remove wpad-basic-mbedtls -> wpad-mbedtls verified present.
+- Golden uses GOLDENplaceholder..., no real secret.
+
 ## Full live chain proven (server side)
 init -> compose up -> daemon boots -> real mint token -> shim -> Access-Accept,
 replay resumes. NOT proven: a real supplicant through a real AP radio.
