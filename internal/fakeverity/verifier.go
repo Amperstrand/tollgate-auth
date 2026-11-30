@@ -137,6 +137,11 @@ func (g *FakeReplayGuard) IsSpent(thash string) bool {
 
 // FakeBootstrapper is a test double for Bootstrapper with configurable behavior
 // and call tracking for assertions.
+// fixtureRateSecPerSat is a TEST FIXTURE value. It is deliberately not the
+// production rate — production reads internal/auth.RateSecPerSat(). Named so a
+// grep for a re-declared rate constant cannot confuse it with the real default.
+const fixtureRateSecPerSat = 10
+
 type FakeBootstrapper struct {
 	Result      *BootstrapResult
 	Err         error
@@ -147,7 +152,7 @@ type FakeBootstrapper struct {
 
 func NewFakeBootstrapper() *FakeBootstrapper {
 	return &FakeBootstrapper{
-		Result: &BootstrapResult{AllotmentMs: 80000, CreditAmount: 8, EffectiveRateSecPerSat: 10},
+		Result: &BootstrapResult{AllotmentMs: 80000, CreditAmount: 8, EffectiveRateSecPerSat: fixtureRateSecPerSat},
 	}
 }
 

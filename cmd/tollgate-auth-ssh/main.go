@@ -37,7 +37,6 @@ const (
 	// (needed for chroot + useradd), then drop to nobody:nogroup inside
 	// the jail. Port 22 stays free for admin SSH (sshd).
 	Port          = 2222
-	RateSecPerSat = 10
 	BaseDir       = "/opt/cashu-tollgate"
 	JailTemplate  = BaseDir + "/jail-template"
 	SessionDir    = BaseDir + "/sessions"

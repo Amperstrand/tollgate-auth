@@ -28,8 +28,7 @@ import (
 
 // Rate constants.
 const (
-	RateSecPerSat    = 10 // RADIUS-only: legacy seconds-per-sat for captive portal timeout. OCPI charger computes time from kWh.
-	LNURLWDefaultSec = 600
+// Rate and LNURLw window moved to rate.go — one source of truth, env-overridable.
 )
 
 // Allowed test mints: the canonical testtoken.TestMint (.space) and
@@ -315,7 +314,7 @@ func processCashu(deps *Dependencies, cred radiusauth.PaymentCredential, session
 			return AuthResult{Accept: false, ReplyMessage: "Rejected: payment processing failed, please try again",
 				LogMessage: fmt.Sprintf("Reject: redemption failed (%s): %v", cred.Source, err)}
 		}
-		seconds := tokenData.Amount * RateSecPerSat
+		seconds := int(int64(tokenData.Amount) * RateSecPerSat())
 		minutes := seconds / 60
 		classStr := EmitClass(deps.OperatorID, sessionID, thash[:32], deps.HMACKey)
 		rec := &SessionRecord{MAC: sessionID, Token: thash, Guest: "radius-" + thash[:16],
