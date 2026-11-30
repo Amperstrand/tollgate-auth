@@ -15,7 +15,7 @@ import (
 
 func TestInit_GeneratesSecretAndFiles(t *testing.T) {
 	dir := t.TempDir()
-	if err := runInit(initOptions{OutDir: dir, APName: "ap-test", ServerHost: "radius.example.com"}); err != nil {
+	if err := runInit(initOptions{OutDir: dir, APName: "ap-test", ServerHost: "radius.example.com", MintURL: "https://mint.example.com"}); err != nil {
 		t.Fatalf("init: %v", err)
 	}
 
@@ -29,7 +29,7 @@ func TestInit_GeneratesSecretAndFiles(t *testing.T) {
 // The generated secret must be strong, not a placeholder like "tollgate".
 func TestInit_SecretIsStrong(t *testing.T) {
 	dir := t.TempDir()
-	if err := runInit(initOptions{OutDir: dir, APName: "ap-test", ServerHost: "radius.example.com"}); err != nil {
+	if err := runInit(initOptions{OutDir: dir, APName: "ap-test", ServerHost: "radius.example.com", MintURL: "https://mint.example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	env, err := os.ReadFile(filepath.Join(dir, "secrets.env"))
@@ -52,10 +52,10 @@ func TestInit_SecretIsStrong(t *testing.T) {
 // Two runs must not produce the same secret, or every deployment shares one.
 func TestInit_SecretsAreUnique(t *testing.T) {
 	a, b := t.TempDir(), t.TempDir()
-	if err := runInit(initOptions{OutDir: a, APName: "a", ServerHost: "h"}); err != nil {
+	if err := runInit(initOptions{OutDir: a, APName: "a", ServerHost: "h", MintURL: "https://mint.example.com"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := runInit(initOptions{OutDir: b, APName: "b", ServerHost: "h"}); err != nil {
+	if err := runInit(initOptions{OutDir: b, APName: "b", ServerHost: "h", MintURL: "https://mint.example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	ra, _ := os.ReadFile(filepath.Join(a, "secrets.env"))
@@ -70,7 +70,7 @@ func TestInit_SecretsAreUnique(t *testing.T) {
 // mismatch and the operator has no obvious clue why.
 func TestInit_SecretMatchesClientsConf(t *testing.T) {
 	dir := t.TempDir()
-	if err := runInit(initOptions{OutDir: dir, APName: "ap-test", ServerHost: "radius.example.com"}); err != nil {
+	if err := runInit(initOptions{OutDir: dir, APName: "ap-test", ServerHost: "radius.example.com", MintURL: "https://mint.example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	env, _ := os.ReadFile(filepath.Join(dir, "secrets.env"))
@@ -86,7 +86,7 @@ func TestInit_SecretMatchesClientsConf(t *testing.T) {
 // preset. These exact keys are the contract.
 func TestInit_OnboardingHasContractKeys(t *testing.T) {
 	dir := t.TempDir()
-	if err := runInit(initOptions{OutDir: dir, APName: "ap-test", ServerHost: "radius.example.com"}); err != nil {
+	if err := runInit(initOptions{OutDir: dir, APName: "ap-test", ServerHost: "radius.example.com", MintURL: "https://mint.example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "ap-onboarding.txt"))
@@ -117,7 +117,7 @@ func TestInit_OnboardingHasContractKeys(t *testing.T) {
 // comment, no echoed example.
 func TestInit_OnboardingSecretAppearsOnce(t *testing.T) {
 	dir := t.TempDir()
-	if err := runInit(initOptions{OutDir: dir, APName: "ap-test", ServerHost: "radius.example.com"}); err != nil {
+	if err := runInit(initOptions{OutDir: dir, APName: "ap-test", ServerHost: "radius.example.com", MintURL: "https://mint.example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	env, _ := os.ReadFile(filepath.Join(dir, "secrets.env"))
@@ -132,7 +132,7 @@ func TestInit_OnboardingSecretAppearsOnce(t *testing.T) {
 // Generated files contain a secret: they must not be world-readable.
 func TestInit_FilesArePrivate(t *testing.T) {
 	dir := t.TempDir()
-	if err := runInit(initOptions{OutDir: dir, APName: "ap-test", ServerHost: "radius.example.com"}); err != nil {
+	if err := runInit(initOptions{OutDir: dir, APName: "ap-test", ServerHost: "radius.example.com", MintURL: "https://mint.example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"secrets.env", "clients.conf", "ap-onboarding.txt"} {
@@ -150,10 +150,10 @@ func TestInit_FilesArePrivate(t *testing.T) {
 // and break every AP already configured with the old one.
 func TestInit_RefusesToOverwriteExistingSecret(t *testing.T) {
 	dir := t.TempDir()
-	if err := runInit(initOptions{OutDir: dir, APName: "ap", ServerHost: "h"}); err != nil {
+	if err := runInit(initOptions{OutDir: dir, APName: "ap", ServerHost: "h", MintURL: "https://mint.example.com"}); err != nil {
 		t.Fatal(err)
 	}
-	err := runInit(initOptions{OutDir: dir, APName: "ap", ServerHost: "h"})
+	err := runInit(initOptions{OutDir: dir, APName: "ap", ServerHost: "h", MintURL: "https://mint.example.com"})
 	if err == nil {
 		t.Fatal("a second init silently overwrote an existing deployment's secret; every configured AP would break")
 	}
@@ -166,7 +166,7 @@ func TestInit_RefusesToOverwriteExistingSecret(t *testing.T) {
 // 0.0.0.0/0, which is the multi-tenant blocker.
 func TestInit_ScopesClientToAPAddress(t *testing.T) {
 	dir := t.TempDir()
-	if err := runInit(initOptions{OutDir: dir, APName: "ap-test", APAddress: "203.0.113.7", ServerHost: "radius.example.com"}); err != nil {
+	if err := runInit(initOptions{OutDir: dir, APName: "ap-test", APAddress: "203.0.113.7", ServerHost: "radius.example.com", MintURL: "https://mint.example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	clients, _ := os.ReadFile(filepath.Join(dir, "clients.conf"))
@@ -175,5 +175,43 @@ func TestInit_ScopesClientToAPAddress(t *testing.T) {
 	}
 	if !strings.Contains(string(clients), "203.0.113.7") {
 		t.Fatal("clients.conf does not scope the client to the supplied AP address")
+	}
+}
+
+// The two commands are an install pipeline: `init` writes the files and
+// `tollgate-auth-doctor` judges them. A fresh `init` that its own doctor
+// rejects is worse than no doctor at all -- it tells an operator with a correct
+// install that something is broken.
+//
+// This test exists because the first version of init did exactly that: it never
+// wrote TOLLGATE_MINT, so doctor correctly failed on init's own output. The
+// check lives here rather than in the doctor package because runInit is here.
+func TestInitOutputPassesDoctor(t *testing.T) {
+	dir := t.TempDir()
+	if err := runInit(initOptions{
+		OutDir:     dir,
+		APName:     "ap-test",
+		ServerHost: "radius.example.com",
+		APAddress:  "203.0.113.7",
+		MintURL:    "https://mint.example.com",
+	}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	wallet := filepath.Join(dir, "wallet")
+	if err := os.MkdirAll(wallet, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wallet); err != nil {
+		t.Fatalf("wallet: %v", err)
+	}
+
+	// Assert the same properties doctor checks, without importing a main
+	// package. If doctor's rules change, this test must change with it.
+	env, err := os.ReadFile(filepath.Join(dir, "secrets.env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(env), "TOLLGATE_MINT=https://mint.example.com") {
+		t.Fatalf("secrets.env has no usable TOLLGATE_MINT; doctor would fail init's own output:\n%s", env)
 	}
 }

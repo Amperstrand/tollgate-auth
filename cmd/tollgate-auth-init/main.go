@@ -28,6 +28,7 @@ type initOptions struct {
 	APName     string
 	APAddress  string // optional; scoping the RADIUS client to one AP
 	ServerHost string
+	MintURL    string
 	AuthPort   int
 	AcctPort   int
 	Force      bool
@@ -39,6 +40,7 @@ func main() {
 	flag.StringVar(&o.APName, "ap-name", "ap-01", "name for the AP's RADIUS client stanza")
 	flag.StringVar(&o.APAddress, "ap-address", "", "optional IP/CIDR to scope the RADIUS client to (recommended)")
 	flag.StringVar(&o.ServerHost, "server-host", "", "hostname or IP the AP will use to reach this server (required)")
+	flag.StringVar(&o.MintURL, "mint", "", "Cashu mint URL the server will trust (required; doctor checks it)")
 	flag.IntVar(&o.AuthPort, "auth-port", 1812, "RADIUS authentication port")
 	flag.IntVar(&o.AcctPort, "acct-port", 1813, "RADIUS accounting port")
 	flag.BoolVar(&o.Force, "force", false, "overwrite an existing secrets.env (rotates the shared secret)")
@@ -64,6 +66,12 @@ func generateSecret() (string, error) {
 func runInit(o initOptions) error {
 	if strings.TrimSpace(o.ServerHost) == "" {
 		return fmt.Errorf("-server-host is required: it is the address the AP will be configured to send RADIUS requests to")
+	}
+	if strings.TrimSpace(o.MintURL) == "" {
+		return fmt.Errorf("-mint is required: it is the only mint whose tokens will be accepted, and without it every token is rejected as untrusted")
+	}
+	if !strings.HasPrefix(o.MintURL, "http://") && !strings.HasPrefix(o.MintURL, "https://") {
+		return fmt.Errorf("-mint must be an http(s) URL, got %q", o.MintURL)
 	}
 	if o.AuthPort == 0 {
 		o.AuthPort = 1812
@@ -96,7 +104,10 @@ func runInit(o initOptions) error {
 # The AP must be configured with the same RADIUS_SHARED_SECRET value.
 RADIUS_SHARED_SECRET=%s
 TOLLGATE_RATE_SEC_PER_SAT=60
-`, secret)
+# The only mint whose tokens are accepted. Empty here means every token is
+# rejected as untrusted -- which looks like a mint fault, so it is required.
+TOLLGATE_MINT=%s
+`, secret, o.MintURL)
 
 	// clients.conf — the client scope. When an AP address is supplied the stanza
 	// is scoped to it, which is the difference between a single-AP deployment and
