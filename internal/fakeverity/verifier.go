@@ -183,7 +183,8 @@ func (p *ProductionVerifier) Verify(tokenData *cashu.TokenData) (bool, string) {
 
 // Redeem delegates to cashu.RedeemToken.
 func (p *ProductionVerifier) Redeem(tokenStr string) error {
-	return cashu.RedeemToken(tokenStr, p.WalletDir)
+	_, err := cashu.RedeemToken(tokenStr, p.WalletDir)
+	return err
 }
 
 func (p *ProductionVerifier) CheckState(tokenData *cashu.TokenData) (cashu.ProofState, string) {
