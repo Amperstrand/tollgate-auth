@@ -21,9 +21,19 @@ Caveat: driven via the shim directly, not through a live AP association.
 2. #58 compose published no shim port; FreeRADIUS is host-networked so service
    names cannot resolve. Three loopback-in-container bugs in this repo so far.
 3. #52/#53 `init` never emitted TOLLGATE_OPERATOR_NSEC -> daemon crash loop.
-4. UNFILED: FreeRADIUS image ships `radsec` site enabled but lacks proto_auth.so;
-   radiusd -X refuses to start, -XC passes (doesn't load the site).
-5. UNFILED: scripts/mint-testnut.js still hardcodes a 200-byte split.
+4. FILED #60: FreeRADIUS image ships `radsec` site enabled but lacks
+   proto_auth.so; radiusd -X refuses to start, -XC passes (never loads the site).
+5. FIXED in #59 (a3d008b): mint-testnut.js split at a flat 200 too. Both sides now
+   share one aligned rule. Found a third bug doing it: for a 454-byte token the
+   feasible window starts at 201 (unaligned), so a downward-only search left a
+   254-byte tail — 1 octet over the RFC limit. Both impls now scan the window.
+6. FILED: gonuts NUT-07 gap -> OpenTollGate/tollgate-module-basic-go#1278
+   (gonuts-tollgate has issues AND discussions disabled). Stated honestly: the
+   callers I read fail SAFE; it is a conformance gap, not a proven fund loss.
+
+## Remaining known bug (unfiled, small)
+- Reply text says "4 sat = 0m access" while Session-Timeout=40 — integer minutes
+  of a sub-minute session in the reply formatter.
 
 ### Environment facts (rebuild cost, don't rediscover)
 - Mint: `CDK_MINTD_WORK_DIR=... cdk-mintd config init --new-mint --file cfg.toml`,
