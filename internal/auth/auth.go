@@ -288,6 +288,25 @@ func ProcessAuth(deps *Dependencies, username, mac, password, clearTextPw, nasID
 	}
 }
 
+// AcceptedCashuUnits is the explicit allowlist of token units this server will
+// price in seconds. Only sat is meaningful for a time-based RADIUS session:
+// RateSecPerSat converts sats to seconds, so any other unit (the OCPI path
+// mints --unit eur) would be silently reinterpreted as sats and grant wildly
+// wrong access time. Entries must be lowercase, since lookup lowercases input.
+var AcceptedCashuUnits = []string{"sat"}
+
+// IsAcceptedCashuUnit reports whether unit may be priced in seconds. Matching is
+// case-insensitive because mints are inconsistent about unit casing.
+func IsAcceptedCashuUnit(unit string) bool {
+	u := strings.ToLower(strings.TrimSpace(unit))
+	for _, allowed := range AcceptedCashuUnits {
+		if u == allowed {
+			return true
+		}
+	}
+	return false
+}
+
 func processCashu(deps *Dependencies, cred radiusauth.PaymentCredential, sessionID string) AuthResult {
 	tokenData, err := deps.Verifier.Decode(cred.Value)
 	if err != nil {
@@ -300,6 +319,18 @@ func processCashu(deps *Dependencies, cred radiusauth.PaymentCredential, session
 	if tokenData.Amount <= 0 {
 		return AuthResult{Accept: false, ReplyMessage: "Rejected: token has zero value",
 			LogMessage: fmt.Sprintf("Reject: zero or negative amount (%d)", tokenData.Amount)}
+	}
+
+	// Refuse unacceptable units BEFORE CheckState/Redeem: once a token is
+	// redeemed the proofs are spent, so a credential we were always going to
+	// reject must not consume the customer's money.
+	if !IsAcceptedCashuUnit(tokenData.Unit) {
+		return AuthResult{Accept: false,
+			ReplyMessage: fmt.Sprintf("Rejected: unsupported token unit %q (accepted: %s)",
+				redact.LogSafe(redact.Truncate(tokenData.Unit, 16)), strings.Join(AcceptedCashuUnits, ", ")),
+			LogMessage: fmt.Sprintf("Reject: unsupported unit %q (accepted: %s), amount=%d mint=%s source=%s",
+				redact.LogSafe(redact.Truncate(tokenData.Unit, 16)), strings.Join(AcceptedCashuUnits, ", "),
+				tokenData.Amount, tokenData.Mint, cred.Source)}
 	}
 
 	if !IsTestMint(tokenData.Mint) {
@@ -373,6 +404,19 @@ func processCashuDelegated(deps *Dependencies, cred radiusauth.PaymentCredential
 	if tokenData.Amount <= 0 {
 		return AuthResult{Accept: false, ReplyMessage: "Rejected: token has zero value",
 			LogMessage: fmt.Sprintf("Reject: zero amount (delegated, %d)", tokenData.Amount)}
+	}
+
+	// Same unit guard as processCashu, for the same reason: an EUR token was
+	// recorded as sats and reported to the user as
+	// "8 eur = 1m access (delegated, rate=10s/sat)". Must run before Bootstrap,
+	// because Bootstrap is what spends the token downstream.
+	if !IsAcceptedCashuUnit(tokenData.Unit) {
+		return AuthResult{Accept: false,
+			ReplyMessage: fmt.Sprintf("Rejected: unsupported token unit %q (accepted: %s)",
+				redact.LogSafe(redact.Truncate(tokenData.Unit, 16)), strings.Join(AcceptedCashuUnits, ", ")),
+			LogMessage: fmt.Sprintf("Reject: unsupported unit %q (delegated, accepted: %s), amount=%d source=%s",
+				redact.LogSafe(redact.Truncate(tokenData.Unit, 16)), strings.Join(AcceptedCashuUnits, ", "),
+				tokenData.Amount, cred.Source)}
 	}
 
 	if rec, found := deps.Sessions.Get(sessionID); found && deps.Sessions.IsActive(rec) {
