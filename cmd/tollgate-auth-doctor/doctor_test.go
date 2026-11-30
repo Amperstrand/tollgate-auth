@@ -44,8 +44,11 @@ func writeDoctorFixture(t *testing.T, files map[string]string) string {
 
 func healthyEnv(dir string) map[string]string {
 	return map[string]string{
-		"secrets.env": "TOLLGATE_MINT=https://mint.example.com\nTOLLGATE_API_KEY=abc123\n",
-		"clients.conf": "client ap1 {\n\tipaddr = 203.0.113.7\n\tsecret = " +
+		"secrets.env": "TOLLGATE_MINT=https://mint.example.com\nTOLLGATE_API_KEY=abc123\n" +
+			// The daemon will not start without this, so any fixture that
+			// claims to be healthy must include it.
+			"TOLLGATE_OPERATOR_NSEC=nsec1" + strings.Repeat("q", 58) + "\n",
+		"clients.conf": "client ap1 {\n	ipaddr = 203.0.113.7\n	secret = " +
 			strings.Repeat("a1b2c3d4", 4) + "\n}\n",
 	}
 }
@@ -152,5 +155,63 @@ func TestDoctorExitCodeIsNonZeroOnFailure(t *testing.T) {
 	rep := runDoctor(doctorOptions{dir: dir, skipBinaryChecks: true, skipNetwork: true})
 	if rep.ExitCode() == 0 {
 		t.Fatal("a failing doctor must exit non-zero so `set -e` runbooks stop")
+	}
+}
+
+// The daemon refuses to start without TOLLGATE_OPERATOR_NSEC: it needs the
+// operator's Nostr key to derive the HMAC used for identity resolution. The
+// observed consequence of its absence is not a clear message to the operator —
+// it is a crash loop:
+//
+//	{"level":"ERROR","msg":"operator resolver","error":"operator resolver:
+//	 TOLLGATE_OPERATOR_NSEC not set — HMAC key derivation requires operator
+//	 nsec. Set TOLLGATE_OPERATOR_NSEC to your Nostr private key (nsec1...)"}
+//
+// repeated forever, with the container restarting each time. Found by running
+// `init` then `compose up`: init does not emit this variable, so its own output
+// cannot boot the daemon. Doctor must catch it before the operator starts
+// anything, because the failure surfaces as an opaque restart loop.
+func TestDoctorFailsOnMissingOperatorNsec(t *testing.T) {
+	// Explicitly an install WITHOUT the key, since healthyEnv now has one.
+	dir := writeDoctorFixture(t, map[string]string{
+		"secrets.env":  "TOLLGATE_MINT=https://mint.example.com\nTOLLGATE_API_KEY=abc123\n",
+		"clients.conf": "client ap1 {\n	ipaddr = 203.0.113.7\n	secret = " + strings.Repeat("a1b2c3d4", 4) + "\n}\n",
+	})
+	rep := runDoctor(doctorOptions{dir: dir, skipBinaryChecks: true, skipNetwork: true})
+	if rep.OK() {
+		t.Fatal("missing TOLLGATE_OPERATOR_NSEC reported healthy, but the daemon " +
+			"refuses to start without it — the operator then faces a crash loop")
+	}
+	if !strings.Contains(rep.Summary(), "TOLLGATE_OPERATOR_NSEC") {
+		t.Fatalf("summary must name TOLLGATE_OPERATOR_NSEC so the operator knows what to set, got: %s", rep.Summary())
+	}
+}
+
+// A present-but-malformed key is worse than a missing one: the daemon starts and
+// derives a different HMAC than the operator expects, so identities silently
+// fail to match. Doctor must reject anything that is not an nsec1... bech32 key.
+func TestDoctorFailsOnMalformedOperatorNsec(t *testing.T) {
+	files := healthyEnv("")
+	files["secrets.env"] += "TOLLGATE_OPERATOR_NSEC=not-a-valid-key\n"
+	dir := writeDoctorFixture(t, files)
+	rep := runDoctor(doctorOptions{dir: dir, skipBinaryChecks: true, skipNetwork: true})
+	if rep.OK() {
+		t.Fatal("malformed TOLLGATE_OPERATOR_NSEC reported healthy")
+	}
+	if !strings.Contains(rep.Summary(), "TOLLGATE_OPERATOR_NSEC") {
+		t.Fatalf("summary must name TOLLGATE_OPERATOR_NSEC, got: %s", rep.Summary())
+	}
+}
+
+// And the healthy case must stay quiet: a well-formed nsec must not warn.
+func TestDoctorAcceptsWellFormedOperatorNsec(t *testing.T) {
+	files := healthyEnv("")
+	// Valid bech32 nsec: correct hrp, separator, and 52 data chars (32-byte key).
+	files["secrets.env"] += "TOLLGATE_OPERATOR_NSEC=" +
+		"nsec1" + strings.Repeat("q", 58) + "\n"
+	dir := writeDoctorFixture(t, files)
+	rep := runDoctor(doctorOptions{dir: dir, skipBinaryChecks: true, skipNetwork: true})
+	if !rep.OK() {
+		t.Fatalf("well-formed nsec reported as a problem: %s", rep.Summary())
 	}
 }

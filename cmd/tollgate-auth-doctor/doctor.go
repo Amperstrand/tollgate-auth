@@ -133,6 +133,7 @@ func runDoctor(opt doctorOptions) doctorReport {
 			} else {
 				rep.Checks = append(rep.Checks, checkResult{Name: "TOLLGATE_MINT", OK: true, Detail: env["TOLLGATE_MINT"]})
 			}
+			rep.Checks = append(rep.Checks, checkOperatorNsec(env["TOLLGATE_OPERATOR_NSEC"]))
 		}
 	}
 
@@ -192,6 +193,60 @@ func runDoctor(opt doctorOptions) doctorReport {
 }
 
 // checkSecretPlaceholders is separate so the test can aim at it directly.
+// checkOperatorNsec validates TOLLGATE_OPERATOR_NSEC.
+//
+// The daemon cannot start without it: it derives the HMAC used to resolve
+// client identity from the operator's Nostr key, and exits with
+//
+//	operator resolver: TOLLGATE_OPERATOR_NSEC not set — HMAC key derivation
+//	requires operator nsec. Set TOLLGATE_OPERATOR_NSEC to your Nostr private
+//	key (nsec1...)
+//
+// under a `restart: unless-stopped` policy, so the operator sees an endless
+// restart loop rather than that message. Checking it here turns a crash loop
+// into one line of output.
+//
+// A malformed key is a separate hazard: the daemon starts, derives a different
+// HMAC than the operator intended, and identities silently fail to match — the
+// worst kind of failure, because nothing is logged as an error.
+func checkOperatorNsec(v string) checkResult {
+	const name = "TOLLGATE_OPERATOR_NSEC"
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return checkResult{
+			Name: name, OK: false,
+			Detail: "absent from secrets.env; the daemon exits immediately and restarts " +
+				"forever, because it needs this key to derive the identity HMAC",
+		}
+	}
+	// nsec is bech32: hrp "nsec", separator '1', then 58 data chars (32-byte key
+	// plus 6-char checksum). Validate the shape, not the checksum — a wrong
+	// checksum is caught by the daemon at startup with a clear error, whereas a
+	// wrong length or alphabet means the operator edited the file by hand.
+	body := strings.TrimPrefix(v, "nsec1")
+	if len(v) == len(body) || body == v {
+		return checkResult{
+			Name: name, OK: false,
+			Detail: "does not start with 'nsec1'; this must be a Nostr private key, not a hex key or a placeholder",
+		}
+	}
+	if len(body) != 58 {
+		return checkResult{
+			Name: name, OK: false,
+			Detail: fmt.Sprintf("has %d data characters after 'nsec1', want 58; the key looks truncated or corrupt", len(body)),
+		}
+	}
+	for _, r := range body {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'z' && r != '1' && r != 'b' && r != 'i' && r != 'o')) {
+			return checkResult{
+				Name: name, OK: false,
+				Detail: "contains a character outside the bech32 alphabet (0-9, a-z minus 1/b/i/o); the key is malformed",
+			}
+		}
+	}
+	return checkResult{Name: name, OK: true, Detail: "nsec1… (redacted)"}
+}
+
 func checkSecretPlaceholders(body string) []checkResult {
 	var out []checkResult
 	for _, line := range strings.Split(body, "\n") {
