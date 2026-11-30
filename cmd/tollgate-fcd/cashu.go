@@ -12,7 +12,7 @@ import (
 
 var (
 	walletDir     = getenv("WALLET_DIR", "/var/lib/cashu-wallet")
-	rateSecPerSat = 60
+	rateSecPerSat = 10 // seconds of access per sat; MUST match RateSecPerSat in the other binaries (see internal/auth/rate_drift_test.go)
 	cashuVerifier fakeverity.Verifier
 )
 

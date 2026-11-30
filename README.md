@@ -24,7 +24,7 @@ All three accept Cashu ecash tokens (`cashuA...`/`cashuB...`) as payment and sha
 
 ## tollgate-auth-ssh — Ecash for SSH
 
-Users paste a Cashu ecash token as their SSH username. The server redeems it, creates a throwaway guest account in a busybox chroot jail, and gives them an interactive shell for as many minutes as the token is worth (1 sat = 1 minute). When time runs out or they disconnect, the account is destroyed.
+Users paste a Cashu ecash token as their SSH username. The server redeems it, creates a throwaway guest account in a busybox chroot jail, and gives them an interactive shell for as many minutes as the token is worth (10 sat = 1 minute). When time runs out or they disconnect, the account is destroyed.
 
 ```
 $ ssh -t cashuBo2FteB5odH...@tollgate.example.com -p 2222
@@ -82,7 +82,7 @@ Received Access-Accept
 - **Dual EAP**: EAP-TTLS+PAP (no-DLEQ 230b token in single password field, or split 378b across password+identity) + PEAP+MSCHAPv2 (token in username, <253 bytes)
 - **Payment from either field**: username or password — whichever has the `cashu`/`lnurlw` prefix
 - **Reply-Message**: Decoded payment info in Access-Accept (amount, duration, mint)
-- **Session-Timeout**: Derived from payment amount (1 sat = 60 seconds), sent in Access-Accept for NAS enforcement
+- **Session-Timeout**: Derived from payment amount (1 sat = 10 seconds), sent in Access-Accept for NAS enforcement
 - **Acct-Interim-Interval**: NAS reports usage every 60 seconds for real-time metering
 - **Session tracking**: MAC-based reconnection — active sessions skip payment check, remaining time returned in Session-Timeout
 - **Replay protection**: SHA256 hash of used tokens/codes
@@ -247,7 +247,7 @@ Any operator of a RADIUS infrastructure — ISP, hotel, café, university, co-wo
 The Cashu token does triple duty:
 
 - **Authentication** — valid ecash proves the user paid
-- **Authorization** — token amount determines access duration (1 sat = 1 minute)
+- **Authorization** — token amount determines access duration (10 sat = 1 minute)
 - **Accounting** — the token itself is the payment, redeemed to the operator's wallet
 
 ### Payment model
@@ -501,14 +501,14 @@ For GitHub Pages: push to `main` and enable Pages in repo settings. The faucet w
 | Constant | Default | Description |
 |---|---|---|
 | `Port` | `2222` | SSH listener port |
-| `RateSecPerSat` | `60` | Seconds of shell time per sat (1 sat = 1 min) |
+| `RateSecPerSat` | `10` | Seconds of shell time per sat (10 sat = 1 min) |
 | `BaseDir` | `/opt/tollgate-auth` | Directory for logs and spent hashes |
 
 ### tollgate-auth-radius (`cmd/tollgate-auth-radius/main.go`)
 
 | Constant | Default | Description |
 |---|---|---|
-| `RateSecPerSat` | `60` | Seconds of access per sat (1 sat = 1 min) |
+| `RateSecPerSat` | `10` | Seconds of access per sat (10 sat = 1 min) |
 | `LNURLWDefaultSec` | `3600` | Default session for lnurlw (1 hour) |
 | `MaxInputLen` | `8192` | Maximum input length for username/password |
 | `BaseDir` | `/opt/tollgate-auth` | Directory for logs, sessions, spent hashes |
