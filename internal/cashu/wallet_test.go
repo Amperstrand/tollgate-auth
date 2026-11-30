@@ -14,7 +14,7 @@ import (
 
 func TestRedeemToken_RejectsTooLongToken(t *testing.T) {
 	longToken := "cashuA" + strings.Repeat("x", 5000)
-	err := RedeemToken(longToken, "/tmp/nonexistent")
+	_, err := RedeemToken(longToken, "/tmp/nonexistent")
 	if err == nil {
 		t.Fatal("expected error for too-long token")
 	}
@@ -31,7 +31,7 @@ func TestRedeemToken_RejectsTokenAtBoundary(t *testing.T) {
 	if len(token) <= 4096 {
 		// Token is at or under the limit — should proceed past validation
 		// (will fail at exec stage, which is fine)
-		err := RedeemToken(token, "/tmp/nonexistent")
+		_, err := RedeemToken(token, "/tmp/nonexistent")
 		// The error should NOT be "too long"
 		if err != nil && strings.Contains(err.Error(), "too long") {
 			t.Error("4096-byte token should not be rejected as too long")
@@ -44,7 +44,7 @@ func TestRedeemToken_RejectsOverLimit(t *testing.T) {
 	if len(token) <= 4096 {
 		t.Fatal("test token should be over 4096 bytes")
 	}
-	err := RedeemToken(token, "/tmp/nonexistent")
+	_, err := RedeemToken(token, "/tmp/nonexistent")
 	if err == nil {
 		t.Fatal("expected error for token over 4096 bytes")
 	}
@@ -67,7 +67,7 @@ func TestRedeemToken_RejectsInvalidPrefix(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := RedeemToken(tc.token, "/tmp/nonexistent")
+			_, err := RedeemToken(tc.token, "/tmp/nonexistent")
 			if err == nil {
 				t.Errorf("expected error for %q", tc.token)
 			}
@@ -82,7 +82,7 @@ func TestRedeemToken_AcceptsCashuAPrefix(t *testing.T) {
 	// A valid-length cashuA token — will fail at exec (cdk-cli not installed)
 	// but should NOT fail at the prefix check
 	token := "cashuA" + strings.Repeat("a", 100)
-	err := RedeemToken(token, "/tmp/nonexistent")
+	_, err := RedeemToken(token, "/tmp/nonexistent")
 	// Should fail, but NOT because of prefix validation
 	if err != nil && strings.Contains(err.Error(), "invalid token prefix") {
 		t.Error("cashuA prefix should be accepted by validation")
@@ -91,7 +91,7 @@ func TestRedeemToken_AcceptsCashuAPrefix(t *testing.T) {
 
 func TestRedeemToken_AcceptsCashuBPrefix(t *testing.T) {
 	token := "cashuB" + strings.Repeat("a", 100)
-	err := RedeemToken(token, "/tmp/nonexistent")
+	_, err := RedeemToken(token, "/tmp/nonexistent")
 	if err != nil && strings.Contains(err.Error(), "invalid token prefix") {
 		t.Error("cashuB prefix should be accepted by validation")
 	}
