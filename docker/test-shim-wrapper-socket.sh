@@ -1,27 +1,31 @@
 #!/bin/sh
-# Test for scripts/tollgate-shim-tcp-wrapper.sh
+# Test: the FreeRADIUS shim must be able to reach the daemon in every shipped
+# deployment. This pins the property that actually broke, not a surface detail.
 #
-# The wrapper exists because FreeRADIUS's rlm_exec strips the environment to
-# `PWD=/`, so the shim cannot inherit TOLLGATE_SOCKET. The wrapper sets it.
+# Background — why this is easy to get wrong:
 #
-# The bug this pins: the wrapper's fallback was a hardcoded
-# `tcp://127.0.0.1:18094`. That is correct for docker/deploy-containers.sh,
-# which publishes the daemon on host port 18094 — but WRONG inside the compose
-# stack, where the daemon is reachable as tollgate-daemon:8094 and 127.0.0.1
-# inside the FreeRADIUS container is the container itself.
+# Both shipped deployments run FreeRADIUS with host networking
+# (`--network host` / `network_mode: host`) for UDP 1812 performance and RadSec.
+# Under host networking the container shares the host's network namespace, so:
 #
-# The Dockerfile sets ENV TOLLGATE_SOCKET="tcp://tollgate-daemon:8094" for
-# exactly that reason. But rlm_exec strips it, so the wrapper's fallback wins
-# and every auth request dies with:
+#   * 127.0.0.1 inside the FreeRADIUS container IS the host
+#   * compose service names DO NOT resolve — there is no compose DNS
+#     (verified: `getent hosts tollgate-daemon` in a --network host container
+#     returns nothing)
 #
-#   Shim error (socket=tcp://127.0.0.1:18094): dial tcp ... connection refused
-#   Reply-Message = "Rejected: auth daemon unavailable"
+# Therefore the shim's socket MUST be a host address:port the daemon actually
+# publishes, and the daemon MUST publish it.
 #
-# Observed against the real built image, not inferred.
+# The bug this pins: compose published only 8091 (HTTP) for the daemon and no
+# shim port at all, while the FreeRADIUS service ran network_mode: host. There
+# was no address at which the shim could reach the daemon, so every auth request
+# returned 'Rejected: auth daemon unavailable'.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-WRAPPER="$HERE/../scripts/tollgate-shim-tcp-wrapper.sh"
+ROOT="$HERE/.."
+WRAPPER="$ROOT/scripts/tollgate-shim-tcp-wrapper.sh"
+COMPOSE_DIR="$ROOT/docker/compose"
 FAILED=0
 
 fail() {
@@ -29,55 +33,61 @@ fail() {
     FAILED=1
 }
 
-[ -f "$WRAPPER" ] || { echo "FAIL: wrapper not found at $WRAPPER" >&2; exit 1; }
+# Canonical host port the daemon publishes for the shim, per deploy-containers.sh
+CANONICAL_PORT=18094
 
-# The wrapper execs the shim; make it observable without a shim binary by
-# substituting a stub on PATH is not possible (absolute path), so assert on
-# the script's own text and on its behaviour via a temporary copy.
+# --- 1. Wrapper fallback must be a host-reachable address -------------------
+# A compose service name cannot work: FreeRADIUS runs under host networking.
+fallback=$(sed -n 's/.*TOLLGATE_SOCKET:-\([^}]*\)}.*/\1/p' "$WRAPPER" | head -1)
+[ -n "$fallback" ] || fail "could not read the wrapper's TOLLGATE_SOCKET fallback"
+
+case "$fallback" in
+    *tollgate-daemon*|*tollgate_daemon*)
+        fail "wrapper falls back to '$fallback', a compose service name.
+      FreeRADIUS runs with network_mode: host, where compose DNS does not exist.
+      Verified: 'getent hosts tollgate-daemon' in a --network host container fails."
+        ;;
+esac
+
+case "$fallback" in
+    *":$CANONICAL_PORT") ;;
+    *) fail "wrapper falls back to '$fallback', but the canonical published host
+      port is $CANONICAL_PORT (docker/deploy-containers.sh: -p 127.0.0.1:$CANONICAL_PORT:8094)." ;;
+esac
+
+# --- 2. An explicit TOLLGATE_SOCKET must still win --------------------------
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-
-# --- 1. The fallback must NOT be a loopback address -------------------------
-# A loopback default is the specific defect: inside a container, 127.0.0.1 is
-# the container, not the daemon.
-if grep -qE 'TOLLGATE_SOCKET:-tcp://(127\.0\.0\.1|localhost)' "$WRAPPER"; then
-    fail "wrapper falls back to a loopback address. Inside the FreeRADIUS
-      container that resolves to the container itself, not the daemon, so every
-      auth request returns 'Rejected: auth daemon unavailable'."
-fi
-
-# --- 2. An explicit TOLLGATE_SOCKET must be honoured ------------------------
-# rlm_exec strips the env, but the wrapper is also run by hand and by tests;
-# when the variable IS present it must win over the fallback.
 sed 's|exec /usr/local/bin/tollgate-shim|printf "%s\\n" "$TOLLGATE_SOCKET"|' \
     "$WRAPPER" > "$TMP/w.sh"
 chmod +x "$TMP/w.sh"
-
-got=$(TOLLGATE_SOCKET=tcp://daemon.internal:8094 "$TMP/w.sh" 2>/dev/null || true)
+got=$(TOLLGATE_SOCKET=tcp://10.1.2.3:9999 "$TMP/w.sh" 2>/dev/null || true)
 case "$got" in
-    tcp://daemon.internal:8094) ;;
+    tcp://10.1.2.3:9999) ;;
     *) fail "explicit TOLLGATE_SOCKET not honoured (got '$got')" ;;
 esac
 
-# --- 3. The fallback must match what the compose stack actually serves -----
-# The compose file publishes the daemon as the service name on 8094. If the
-# wrapper's fallback disagrees, a default compose deploy cannot authenticate.
-COMPOSE="$HERE/../docker/compose/docker-compose.yml"
-DOCKERFILE="$HERE/../docker/freeradius/Dockerfile"
+# --- 3. Every compose file that runs FreeRADIUS on host networking must
+#        publish the daemon's shim port -------------------------------------
+for f in "$COMPOSE_DIR"/*.yml; do
+    [ -f "$f" ] || continue
+    name=$(basename "$f")
 
-if [ -f "$COMPOSE" ] && [ -f "$DOCKERFILE" ]; then
-    fallback=$(sed -n 's/.*TOLLGATE_SOCKET:-\([^}]*\)}.*/\1/p' "$WRAPPER" | head -1)
-    image_env=$(sed -n 's/.*ENV TOLLGATE_SOCKET="\([^"]*\)".*/\1/p' "$DOCKERFILE" | head -1)
+    grep -q '^  freeradius:' "$f" || continue
+    freerad=$(awk '/^  freeradius:/{p=1} p&&/^  [a-z]/&&!/^  freeradius:/{p=0} p' "$f")
+    case "$freerad" in
+        *"network_mode: host"*) ;;
+        *) continue ;;  # bridge networking: service names DO resolve, not our problem
+    esac
 
-    if [ -n "$fallback" ] && [ -n "$image_env" ] && [ "$fallback" != "$image_env" ]; then
-        fail "wrapper fallback ($fallback) disagrees with the FreeRADIUS image's
-      own ENV ($image_env). Because rlm_exec strips the env, the fallback is what
-      actually runs — so the image is configured correctly and dials the wrong
-      address anyway."
+    if ! grep -qE "127\.0\.0\.1:$CANONICAL_PORT:8094|[^0-9]$CANONICAL_PORT:8094" "$f"; then
+        fail "$name runs FreeRADIUS with network_mode: host, but never publishes
+      the daemon's shim port $CANONICAL_PORT. The shim therefore has no address
+      to dial and every auth request returns 'Rejected: auth daemon unavailable'."
     fi
-fi
+done
 
 if [ "$FAILED" -eq 0 ]; then
-    echo "ok: shim TCP wrapper socket resolution is consistent"
+    echo "ok: shim socket is reachable under host networking in every compose file"
 fi
 exit "$FAILED"

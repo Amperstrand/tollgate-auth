@@ -60,12 +60,15 @@ services:
     ports:
       # Publish HTTP API on loopback only — caddy proxies public traffic
       - "127.0.0.1:8091:8091"
+      # Shim port. FreeRADIUS runs with network_mode: host (see the freeradius
+      # service), so it CANNOT reach this container by name — host-network
+      # containers get no compose DNS. It reaches the daemon at this published
+      # host port instead. Keep in step with scripts/tollgate-shim-tcp-wrapper.sh.
+      - "127.0.0.1:18094:8094"
     environment:
-      # Unix socket for shim, on the shared tollgate-run volume. The FreeRADIUS
-      # container sees the same volume, but rlm_exec strips the env so the shim
-      # cannot be told about it from here. Leave this as the Unix socket unless
-      # you also change scripts/tollgate-shim-tcp-wrapper.sh.
-      TOLLGATE_SOCKET: "/run/tollgate/tollgate.sock"
+      # The daemon listens on TCP for the shim: the FreeRADIUS container is
+      # host-networked and cannot share a Unix socket across namespaces.
+      TOLLGATE_SOCKET: "tcp://0.0.0.0:8094"
       TOLLGATE_HTTP_ADDR: ":8091"
       TOLLGATE_BASE_DIR: "/opt/tollgate-auth"
       TOLLGATE_WALLET_DIR: "/var/lib/cashu-wallet"
@@ -193,10 +196,11 @@ services:
     # NAT adds latency for high-PPS RADIUS traffic.
     network_mode: host
     environment:
-      # Default to Unix socket via shared volume. Switch to TCP if shim
-      # refactor is deployed:
-      #   TOLLGATE_SOCKET: "tcp://tollgate-daemon:8094"
-      TOLLGATE_SOCKET: "/run/tollgate/tollgate.sock"
+      # 127.0.0.1 here IS the host, because this service uses network_mode: host
+      # below. The daemon publishes 18094 on the host loopback, so this reaches
+      # it. Do NOT use a service name (tollgate-daemon:8094): host-network
+      # containers get no compose DNS and it will not resolve.
+      TOLLGATE_SOCKET: "tcp://127.0.0.1:18094"
       TOLLGATE_AUTH_MODE: "local"
     volumes:
       - tollgate-run:/run/tollgate

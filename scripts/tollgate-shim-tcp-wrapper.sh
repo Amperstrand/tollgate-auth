@@ -16,25 +16,23 @@
 # Possible, but adds a runtime file dependency. The wrapper keeps the
 # shim source clean and the configuration in one obvious place.
 #
-# The fallback below MUST match the FreeRADIUS image's own ENV
-# (docker/freeradius/Dockerfile: ENV TOLLGATE_SOCKET=tcp://tollgate-daemon:8094).
-# Because rlm_exec strips the environment, the fallback is what actually runs —
-# so if the two disagree, the image is configured correctly and still dials the
-# wrong address.
+# The fallback is the canonical published host port, because both shipped
+# deployments run FreeRADIUS with `--network host` / `network_mode: host`:
 #
-# It must NOT be a loopback address. Inside the FreeRADIUS container 127.0.0.1
-# is that container, not the daemon, and not the host: using a loopback default
-# here produced
-#   Shim error: dial tcp 127.0.0.1:18094: connect: connection refused
-#   Reply-Message = "Rejected: auth daemon unavailable"
-# on every request in the compose stack, with nothing in the log explaining
-# why. docker/deploy-containers.sh uses host networking and publishes the
-# daemon on host port 18094, so it sets TOLLGATE_SOCKET explicitly — that path
-# is unaffected by this default.
+#   docker/deploy-containers.sh : daemon publishes -p 127.0.0.1:18094:8094
+#   docker/compose/*.yml        : daemon publishes -p 127.0.0.1:18094:8094
 #
-# Override with TOLLGATE_SOCKET when running the wrapper by hand or in a test.
+# Under host networking the container shares the host's network namespace, so
+# 127.0.0.1 IS the host and 18094 reaches the daemon. A container-name address
+# such as `tollgate-daemon:8094` would NOT work there — host-network containers
+# get no compose DNS (verified: `getent hosts tollgate-daemon` inside a
+# --network host container returns nothing).
+#
+# This is why the fallback is loopback and not a service name. If you switch
+# FreeRADIUS to bridge networking, you MUST also set TOLLGATE_SOCKET explicitly
+# to the service address, because then the daemon is no longer on localhost.
 set -eu
 
-export TOLLGATE_SOCKET="${TOLLGATE_SOCKET:-tcp://tollgate-daemon:8094}"
+export TOLLGATE_SOCKET="${TOLLGATE_SOCKET:-tcp://127.0.0.1:18094}"
 
 exec /usr/local/bin/tollgate-shim "$@"
