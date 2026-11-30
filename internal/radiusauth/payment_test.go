@@ -509,3 +509,179 @@ func TestSanitizeMAC(t *testing.T) {
 		})
 	}
 }
+
+// A 378-byte DLEQ token is split 200/178 across password and username. The tail
+// is base64url, which — unlike plain base64 — omits '=' padding *by convention*,
+// but cdk-cli emits standard base64 with padding, so the tail routinely ends in
+// '=' or '=='.
+//
+// IsBase64url used the pattern ^[A-Za-z0-9_-]+$, which rejects '='. That means
+// the split was only reassembled when the tail happened to have no padding: the
+// existing fixture (testtoken.V4TokenDLEQSplit) ends in "o7TF", so the test
+// passed by luck while real tokens ending in '=' were rejected as
+// "no valid payment credential found".
+//
+// Observed against a live FreeRADIUS + cdk-mintd: the tail was "...qGW2vsg=" and
+// the split detection failed.
+func TestSplitTokenAcceptsBase64PaddingInTail(t *testing.T) {
+	head := "cashuB" + strings.Repeat("A", TokenSplitLen-6) // exactly TokenSplitLen, starts cashuB
+	for _, tail := range []string{
+		strings.Repeat("B", 176) + "==", // padded tail, the common real case
+		strings.Repeat("B", 177) + "=",  // single pad
+		strings.Repeat("B", 178),        // no pad, the lucky fixture case
+	} {
+		cred, ok := ExtractPayment(tail, head, "")
+		if !ok {
+			t.Fatalf("split token with tail %q (len %d) not recognised; "+
+				"a real token ending in '=' is rejected as 'no valid payment credential found'",
+				tail[len(tail)-3:], len(tail))
+		}
+		if cred.Value != head+tail {
+			t.Fatalf("reassembled %q, want head+tail", cred.Value[len(cred.Value)-6:])
+		}
+		if cred.Source != "split-password+username" {
+			t.Fatalf("Source = %q, want split-password+username", cred.Source)
+		}
+	}
+}
+
+// A split token must be split on a base64 quantum boundary.
+//
+// The split puts the first TokenSplitLen (200) bytes in the RADIUS password and
+// the rest in User-Name. But a Cashu V4 token is "cashuB" (6 ASCII chars) followed
+// by standard base64. Cutting at byte 200 leaves 194 base64 characters in the
+// password, and 194 % 4 == 2 — so the password ends mid-quantum and is not
+// decodable base64 on its own.
+//
+// Observed against a live daemon, with a real 366-byte token from a real mint:
+//
+//	Reject: cashu decode failed (split-cleartext+username):
+//	  V4 base64 decode error: illegal base64 data at input byte 196
+//
+// So the 200-byte convention cannot work for any token whose prefix is 6 chars:
+// every split lands mid-quantum. This test pins the two things a working split
+// needs: the pieces must each be valid base64, and the pair must reassemble to
+// the original token.
+func TestSplitTokenBoundaryIsBase64Aligned(t *testing.T) {
+	// A 366-byte V4 token: 6-byte prefix + 360 base64 chars (360 % 4 == 0).
+	payload := make([]byte, 360)
+	for i := range payload {
+		payload[i] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[i%64]
+	}
+	token := "cashuB" + string(payload)
+
+	head, tail := SplitToken(token, TokenSplitLen)
+	if head+tail != token {
+		t.Fatalf("split lost bytes: %d+%d=%d, want %d", len(head), len(tail), len(head)+len(tail), len(token))
+	}
+
+	// The password half must be self-consistent base64 (mod 4 != 1, and the
+	// prefix stripped leaves a whole number of quanta) or FreeRADIUS/the daemon
+	// cannot decode it.
+	body := head[len("cashuB"):]
+	if len(body)%4 != 0 {
+		t.Fatalf("password half is %d base64 chars after the cashuB prefix; %d%%4=%d, so it ends mid-quantum and is not decodable base64 (observed: 'illegal base64 data at input byte 196')",
+			len(body), len(body), len(body)%4)
+	}
+	if len(head) > 253 {
+		t.Fatalf("password half is %d bytes, over the RFC 2865 253-octet attribute limit", len(head))
+	}
+	if len(tail) > 253 {
+		t.Fatalf("username half is %d bytes, over the RFC 2865 253-octet attribute limit", len(tail))
+	}
+}
+
+// ExtractPayment must accept a split produced by SplitToken.
+//
+// This is the other half of the bug: even with an aligned boundary, the old
+// guard required len(password) == TokenSplitLen exactly, so an aligned split
+// fell through every branch and the pair was treated as a standalone password:
+//
+//	Reject: cashu decode failed (cleartext-password): V4 CBOR decode error: unexpected EOF
+//
+// A split is recognised by structure — password starts with a Cashu prefix,
+// username is base64url, and together they form a plausible token — not by an
+// exact byte count.
+func TestExtractPaymentAcceptsAlignedSplit(t *testing.T) {
+	payload := make([]byte, 360)
+	for i := range payload {
+		payload[i] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[i%64]
+	}
+	token := "cashuB" + string(payload)
+
+	pw, un := SplitToken(token, TokenSplitLen)
+
+	cred, ok := ExtractPayment(un, pw, "")
+	if !ok {
+		t.Fatalf("aligned split not recognised (pw=%d un=%d)", len(pw), len(un))
+	}
+	if cred.Value != token {
+		t.Fatalf("reassembled value differs from the original token")
+	}
+	if cred.Source != "split-password+username" {
+		t.Fatalf("source = %q, want split-password+username", cred.Source)
+	}
+}
+
+// And a real-shaped token (366 bytes: 6 + 360) must round-trip through the same
+// path, since that is what a real mint produces.
+func TestExtractPaymentAcceptsRealShapedToken(t *testing.T) {
+	payload := make([]byte, 360)
+	for i := range payload {
+		payload[i] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"[i%64]
+	}
+	token := "cashuB" + string(payload)
+	if len(token) != 366 {
+		t.Fatalf("fixture is %d bytes, want 366", len(token))
+	}
+	pw, un := SplitToken(token, TokenSplitLen)
+	if (len(pw)-cashuTokenPrefixLen)%4 != 0 {
+		t.Fatalf("SplitToken produced an unaligned password (%d bytes)", len(pw))
+	}
+	cred, ok := ExtractPayment(un, pw, "")
+	if !ok || cred.Value != token {
+		t.Fatalf("366-byte token did not round-trip (ok=%v, match=%v)", ok, cred.Value == token)
+	}
+}
+
+// Both halves must fit a RADIUS string attribute for ANY token length, not just
+// the ones that happen to work with a downward search from the target.
+//
+// SplitToken searched downward from TokenSplitLen, which finds nothing when the
+// lower bound of the feasible window (len-253) is itself unaligned. For a
+// 454-byte token the window starts at 201, 201-6=195 and 195%4!=0, so the search
+// exhausted and the tail overflowed to 254 — one byte over the attribute limit,
+// which FreeRADIUS drops.
+func TestSplitTokenHonoursBothAttributeLimits(t *testing.T) {
+	alphabet := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	for total := 300; total <= 500; total++ {
+		base := total - cashuTokenPrefixLen
+		if base%base64Quantum != 0 {
+			continue
+		}
+		p := make([]byte, base)
+		for i := range p {
+			p[i] = alphabet[i%64]
+		}
+		token := "cashuB" + string(p)
+
+		pw, un := SplitToken(token, TokenSplitLen)
+		if pw+un != token {
+			t.Fatalf("total=%d: split lost bytes", total)
+		}
+		if len(pw) > radAttrMaxLen {
+			t.Fatalf("total=%d: password %d exceeds attribute limit %d", total, len(pw), radAttrMaxLen)
+		}
+		if len(un) > radAttrMaxLen {
+			t.Fatalf("total=%d: username %d exceeds attribute limit %d", total, len(un), radAttrMaxLen)
+		}
+		if (len(pw)-cashuTokenPrefixLen)%base64Quantum != 0 {
+			t.Fatalf("total=%d: password unaligned (%d)", total, len(pw))
+		}
+		// And it must still be recognised and reassemble.
+		cred, ok := ExtractPayment(un, pw, "")
+		if !ok || cred.Value != token {
+			t.Fatalf("total=%d: did not round-trip", total)
+		}
+	}
+}

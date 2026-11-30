@@ -22,7 +22,56 @@ const path = require('path');
 
 const MINT_URL = 'https://testnut.cashu.exchange';
 const RADIUS_ATTR_LIMIT = 253;
+// Target password length when splitting. Not exact — see splitToken().
 const TOKEN_SPLIT_LEN = 200;
+
+// Cashu V4 tokens are "cashuB" + standard base64. A split must land on a base64
+// quantum boundary relative to the payload, or the password half ends mid-quantum
+// and is not decodable base64 on its own.
+const CASHU_PREFIX_LEN = 'cashuB'.length;
+const BASE64_QUANTUM = 4;
+
+// splitToken splits a Cashu token across the RADIUS password and User-Name
+// attributes so that password + identity === token and both halves fit a RADIUS
+// string attribute (RFC 2865: 253 octets).
+//
+// The password half must ALSO be self-consistent base64 after its prefix, so the
+// cut has to be aligned to BASE64_QUANTUM. Cutting at a flat 200 does not work:
+// 200 - 6 = 194, and 194 % 4 === 2, so the password ends mid-quantum. The daemon
+// then rejects the reassembled token with
+//   V4 base64 decode error: illegal base64 data at input byte 196
+// which, from an operator's seat, looks like the mint issued a bad token.
+//
+// A token that already fits one attribute is returned unsplit with an empty
+// identity, so callers can detect the single-field case.
+function splitToken(token, targetLen = TOKEN_SPLIT_LEN) {
+  if (token.length <= RADIUS_ATTR_LIMIT) {
+    return { password: token, identity: '' };
+  }
+  const prefix = token.startsWith('cashuB') || token.startsWith('cashuA') ? CASHU_PREFIX_LEN : 0;
+
+  // Every cut must satisfy BOTH attribute limits, so the feasible window is
+  // [token.length - 253, 253]. Searching downward from the target alone is not
+  // enough: for a 454-byte token the window starts at 201, and 201 is not
+  // aligned, so a downward search finds nothing and the tail overflows to 254.
+  // Prefer the aligned point closest to the target.
+  const lo = Math.max(prefix + BASE64_QUANTUM, token.length - RADIUS_ATTR_LIMIT);
+  const hi = Math.min(RADIUS_ATTR_LIMIT, token.length - 1);
+  let cut = -1;
+  let bestDist = Infinity;
+  for (let l = lo; l <= hi; l++) {
+    if ((l - prefix) % BASE64_QUANTUM !== 0) continue;
+    const d = Math.abs(l - targetLen);
+    if (d < bestDist) { bestDist = d; cut = l; }
+  }
+  if (cut < 0) {
+    // No aligned point fits both limits. Keep the halves attribute-legal; the
+    // token will be rejected downstream rather than silently truncated.
+    cut = Math.min(targetLen, token.length - RADIUS_ATTR_LIMIT);
+    if (cut < 0) cut = Math.floor(token.length / 2);
+  }
+  return { password: token.slice(0, cut), identity: token.slice(cut) };
+}
 
 function parseArgs(argv) {
   const args = {
@@ -84,9 +133,8 @@ function writeEapolConfig(filePath, token, opts) {
     ].join('\n') + '\n';
     desc = `identity-only (${tokenLen}b, fits single field)`;
   } else {
-    // Split token: first TOKEN_SPLIT_LEN bytes in password, rest in identity
-    const passwordPart = token.substring(0, TOKEN_SPLIT_LEN);
-    const identityPart = token.substring(TOKEN_SPLIT_LEN);
+    // Split token: aligned head in password, remainder in identity.
+    const { password: passwordPart, identity: identityPart } = splitToken(token);
     config = [
       'network={',
       '    ssid="cashu-ci"',
@@ -161,4 +209,9 @@ async function main() {
   process.stdout.write(token + '\n');
 }
 
-main().catch(e => { process.stderr.write(`ERROR: ${e.message}\n`); process.exit(1); });
+// Only run when executed directly, so the split logic can be unit-tested.
+if (require.main === module) {
+  main().catch(e => { process.stderr.write(`ERROR: ${e.message}\n`); process.exit(1); });
+}
+
+module.exports = { splitToken };
