@@ -406,6 +406,19 @@ func processCashuDelegated(deps *Dependencies, cred radiusauth.PaymentCredential
 			LogMessage: fmt.Sprintf("Reject: zero amount (delegated, %d)", tokenData.Amount)}
 	}
 
+	// Same unit guard as processCashu, for the same reason: an EUR token was
+	// recorded as sats and reported to the user as
+	// "8 eur = 1m access (delegated, rate=10s/sat)". Must run before Bootstrap,
+	// because Bootstrap is what spends the token downstream.
+	if !IsAcceptedCashuUnit(tokenData.Unit) {
+		return AuthResult{Accept: false,
+			ReplyMessage: fmt.Sprintf("Rejected: unsupported token unit %q (accepted: %s)",
+				redact.LogSafe(redact.Truncate(tokenData.Unit, 16)), strings.Join(AcceptedCashuUnits, ", ")),
+			LogMessage: fmt.Sprintf("Reject: unsupported unit %q (delegated, accepted: %s), amount=%d source=%s",
+				redact.LogSafe(redact.Truncate(tokenData.Unit, 16)), strings.Join(AcceptedCashuUnits, ", "),
+				tokenData.Amount, cred.Source)}
+	}
+
 	if rec, found := deps.Sessions.Get(sessionID); found && deps.Sessions.IsActive(rec) {
 		remaining := time.Until(rec.Started.Add(time.Duration(rec.Duration) * time.Second))
 		return AuthResult{Accept: true,
