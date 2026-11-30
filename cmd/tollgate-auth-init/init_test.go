@@ -214,4 +214,53 @@ func TestInitOutputPassesDoctor(t *testing.T) {
 	if !strings.Contains(string(env), "TOLLGATE_MINT=https://mint.example.com") {
 		t.Fatalf("secrets.env has no usable TOLLGATE_MINT; doctor would fail init's own output:\n%s", env)
 	}
+
+	// And the daemon will not START without this one. Its absence is not an
+	// error message to the operator: it is a crash loop, because compose runs the
+	// daemon with restart: unless-stopped and the process exits before serving.
+	// Same class of bug as the missing MINT above — init's own output must be
+	// bootable — but found by actually running compose, not by reading.
+	line := ""
+	for _, l := range strings.Split(string(env), "\n") {
+		if strings.HasPrefix(l, "TOLLGATE_OPERATOR_NSEC=") {
+			line = strings.TrimPrefix(l, "TOLLGATE_OPERATOR_NSEC=")
+			break
+		}
+	}
+	if line == "" {
+		t.Fatalf("secrets.env has no TOLLGATE_OPERATOR_NSEC; the daemon exits immediately "+
+			"and restart-loops forever, and nothing in the output says why:\n%s", env)
+	}
+
+	// Shape it the way the daemon parses it: bech32 nsec1 + 58 data chars that
+	// decode to exactly 32 bytes. A key with the right prefix but the wrong
+	// length passes a lazy check and fails at startup with
+	// "nsec should be 32 bytes (33)" — observed, not hypothesised.
+	if !strings.HasPrefix(line, "nsec1") {
+		t.Fatalf("TOLLGATE_OPERATOR_NSEC does not start with nsec1: %q", line)
+	}
+	const bech32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+	data := line[len("nsec1"):]
+	if len(data) != 58 {
+		t.Fatalf("TOLLGATE_OPERATOR_NSEC has %d data chars after nsec1, want 58 (32-byte key + 6-char checksum): %q",
+			len(data), line)
+	}
+	var bits uint32
+	var nbits, nbytes int
+	for _, c := range data {
+		v := strings.IndexRune(bech32, c)
+		if v < 0 {
+			t.Fatalf("TOLLGATE_OPERATOR_NSEC has a non-bech32 character %q in %q", c, line)
+		}
+		bits = bits<<5 | uint32(v)
+		nbits += 5
+		if nbits >= 8 {
+			nbits -= 8
+			nbytes++
+		}
+	}
+	// 58*5 = 290 bits = 36 bytes carried; 32 key + 4 checksum bytes.
+	if nbytes < 32 {
+		t.Fatalf("TOLLGATE_OPERATOR_NSEC decodes to only %d bytes; the daemon requires 32", nbytes)
+	}
 }
