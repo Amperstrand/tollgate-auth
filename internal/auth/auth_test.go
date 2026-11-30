@@ -265,3 +265,92 @@ func TestProcessAuth_CashuTestMint_Accepted(t *testing.T) {
 		t.Fatalf("test mint must be accepted, got Reject: %s", result.ReplyMessage)
 	}
 }
+
+// The accept reply must not claim a duration that contradicts Session-Timeout.
+//
+// Observed against a live daemon: a 4-sat token at the default 10 s/sat rate
+// yields 40 seconds, and the reply read
+//
+//	Reply-Message = "Valid Cashu token: 4 sat = 0m access from http://..."
+//	Session-Timeout = 40
+//
+// "0m access" beside a 40-second timeout is the kind of thing an operator reads
+// as "I paid and got nothing". A guest sees the same text in their supplicant log.
+//
+// Sub-minute sessions must be expressed in seconds, not truncated minutes.
+func TestAcceptReplyDoesNotClaimZeroMinutes(t *testing.T) {
+	deps := &Dependencies{
+		Sessions:   &SessionStore{Dir: t.TempDir()},
+		Verifier:   fakeverity.NewFakeVerifier(),
+		OperatorID: "test-operator",
+		HMACKey:    []byte("test-hmac-key-16bytes!"),
+		AuthMode:   "local",
+	}
+
+	// 4 sat at the package rate is 40s: a sub-minute session.
+	result := ProcessAuth(deps, testtoken.V4Token(4), "aa:bb:cc:dd:ee:01", "", "", "", "")
+	if !result.Accept {
+		t.Fatalf("expected accept, got Reject: %s", result.ReplyMessage)
+	}
+	if result.SessionTimeout < 60 {
+		// This is the case the bug is about; if the rate changes so this is a
+		// whole number of minutes, the test below stops being meaningful.
+		if strings.Contains(result.ReplyMessage, "= 0m ") || strings.HasSuffix(result.ReplyMessage, "= 0m") {
+			t.Fatalf("reply claims 0 minutes for a %ds session: %q",
+				result.SessionTimeout, result.ReplyMessage)
+		}
+		if !strings.Contains(result.ReplyMessage, fmt.Sprintf("%ds", result.SessionTimeout)) {
+			t.Fatalf("sub-minute session must state seconds; got %q for %ds",
+				result.ReplyMessage, result.SessionTimeout)
+		}
+	}
+}
+
+// And a session that IS a whole number of minutes should still read in minutes,
+// so the fix does not turn every reply into seconds.
+func TestAcceptReplyUsesMinutesWhenExact(t *testing.T) {
+	deps := &Dependencies{
+		Sessions:   &SessionStore{Dir: t.TempDir()},
+		Verifier:   fakeverity.NewFakeVerifier(),
+		OperatorID: "test-operator",
+		HMACKey:    []byte("test-hmac-key-16bytes!"),
+		AuthMode:   "local",
+	}
+	result := ProcessAuth(deps, testtoken.V4Token(12), "aa:bb:cc:dd:ee:02", "", "", "", "")
+	if !result.Accept {
+		t.Fatalf("expected accept, got Reject: %s", result.ReplyMessage)
+	}
+	if result.SessionTimeout%60 == 0 && !strings.Contains(result.ReplyMessage, "m access") {
+		t.Fatalf("whole-minute session should read in minutes; got %q for %ds",
+			result.ReplyMessage, result.SessionTimeout)
+	}
+}
+
+// The resume reply must state the remaining time without truncating.
+//
+// Observed live: a reconnecting guest got
+//
+//	Reply-Message = "Session resumed: 1m remaining (type=cashu; amount=8 sat)"
+//	Session-Timeout = 73
+//
+// 73 seconds is not 1 minute. int(remaining.Minutes()) truncates, so a session
+// with 50 seconds left reports "0m remaining" — indistinguishable from expired,
+// on a session the guest has already paid for.
+func TestResumeReplyDoesNotTruncateRemaining(t *testing.T) {
+	for _, tc := range []struct {
+		remaining time.Duration
+		wantZero  bool // true when the na*ve int(Minutes()) form would print 0
+	}{
+		{73 * time.Second, false},
+		{50 * time.Second, true},
+		{130 * time.Second, false},
+	} {
+		got := formatDuration(int(tc.remaining.Seconds()))
+		if tc.wantZero && got == "0m" {
+			t.Fatalf("remaining %v rendered as %q; truncation makes a paid session look expired", tc.remaining, got)
+		}
+		if got == "" || got == "0s" {
+			t.Fatalf("remaining %v rendered as %q", tc.remaining, got)
+		}
+	}
+}

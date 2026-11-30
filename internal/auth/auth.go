@@ -199,6 +199,27 @@ func EmitClass(operatorID, sessionID, tokenHash string, hmacKey []byte) string {
 	return signed
 }
 
+// formatDuration renders a granted session length for the RADIUS Reply-Message.
+//
+// Whole minutes read naturally as "1m"; anything shorter is stated in seconds
+// rather than truncated to "0m". A reply of "0m access" next to a
+// Session-Timeout of 40 tells a paying guest they received nothing, and it is the
+// first thing an operator sees when testing with a small token.
+func formatDuration(seconds int) string {
+	if seconds <= 0 {
+		return "0s"
+	}
+	if seconds%60 == 0 {
+		return fmt.Sprintf("%dm", seconds/60)
+	}
+	if seconds < 60 {
+		return fmt.Sprintf("%ds", seconds)
+	}
+	// Mixed, e.g. 90s -> "1m30s": keep both parts rather than rounding, so the
+	// text never overstates or understates what was paid for.
+	return fmt.Sprintf("%dm%02ds", seconds/60, seconds%60)
+}
+
 func sanitizeLogField(s string) string {
 	s = strings.ReplaceAll(s, "\n", "")
 	s = strings.ReplaceAll(s, "\r", "")
@@ -237,11 +258,11 @@ func ProcessAuth(deps *Dependencies, username, mac, password, clearTextPw, nasID
 				remaining := time.Until(rec.Started.Add(time.Duration(rec.Duration) * time.Second))
 				return AuthResult{
 					Accept:         true,
-					ReplyMessage:   fmt.Sprintf("Session resumed: %dm remaining (type=%s, amount=%d %s)", int(remaining.Minutes()), rec.PayType, rec.Amount, rec.Unit),
+					ReplyMessage:   fmt.Sprintf("Session resumed: %s remaining (type=%s, amount=%d %s)", formatDuration(int(remaining.Seconds())), rec.PayType, rec.Amount, rec.Unit),
 					SessionTimeout: max(1, int(remaining.Seconds())),
 					AcctInterval:   60,
 					Class:          rec.Class,
-					LogMessage:     fmt.Sprintf("Reconnection: session=%s active (%dm remaining), accepting", sessionID, int(remaining.Minutes())),
+					LogMessage:     fmt.Sprintf("Reconnection: session=%s active (%s remaining), accepting", sessionID, formatDuration(int(remaining.Seconds()))),
 					CreditAmount:   rec.Amount,
 					Unit:           rec.Unit,
 					MintURL:        rec.Mint,
@@ -316,7 +337,10 @@ func processCashu(deps *Dependencies, cred radiusauth.PaymentCredential, session
 				LogMessage: fmt.Sprintf("Reject: redemption failed (%s): %v", cred.Source, err)}
 		}
 		seconds := tokenData.Amount * RateSecPerSat
-		minutes := seconds / 60
+		// Express the granted duration in the unit that does not lie. Integer
+		// division turned a 40-second session into "0m access" beside a
+		// Session-Timeout of 40, which reads to a paying guest as "I got nothing".
+		durationText := formatDuration(seconds)
 		classStr := EmitClass(deps.OperatorID, sessionID, thash[:32], deps.HMACKey)
 		rec := &SessionRecord{MAC: sessionID, Token: thash, Guest: "radius-" + thash[:16],
 			Mint: tokenData.Mint, Amount: tokenData.Amount, Unit: tokenData.Unit,
@@ -324,7 +348,7 @@ func processCashu(deps *Dependencies, cred radiusauth.PaymentCredential, session
 			PayType: radiusauth.PaymentCashu, Class: classStr}
 		deps.Sessions.Save(rec)
 		return AuthResult{Accept: true,
-			ReplyMessage:   fmt.Sprintf("Valid Cashu token: %d %s = %dm access from %s", tokenData.Amount, tokenData.Unit, minutes, tokenData.Mint),
+			ReplyMessage:   fmt.Sprintf("Valid Cashu token: %d %s = %s access from %s", tokenData.Amount, tokenData.Unit, durationText, tokenData.Mint),
 			SessionTimeout: seconds, AcctInterval: 60, Class: classStr,
 			LogMessage: fmt.Sprintf("Accept: session=%s type=cashu amount=%d %s duration=%ds mint=%s source=%s",
 				sessionID, tokenData.Amount, tokenData.Unit, seconds, tokenData.Mint, cred.Source),
@@ -335,7 +359,7 @@ func processCashu(deps *Dependencies, cred radiusauth.PaymentCredential, session
 		if rec, found := deps.Sessions.Get(sessionID); found && deps.Sessions.IsActive(rec) {
 			remaining := time.Until(rec.Started.Add(time.Duration(rec.Duration) * time.Second))
 			return AuthResult{Accept: true,
-				ReplyMessage:   fmt.Sprintf("Session resumed: %dm remaining", int(remaining.Minutes())),
+				ReplyMessage:   fmt.Sprintf("Session resumed: %s remaining", formatDuration(int(remaining.Seconds()))),
 				SessionTimeout: max(1, int(remaining.Seconds())), AcctInterval: 60, Class: rec.Class,
 				LogMessage:   fmt.Sprintf("Reconnect: session=%s (%ds remaining)", sessionID, max(1, int(remaining.Seconds()))),
 				CreditAmount: rec.Amount, Unit: rec.Unit, MintURL: rec.Mint,
@@ -378,7 +402,7 @@ func processCashuDelegated(deps *Dependencies, cred radiusauth.PaymentCredential
 	if rec, found := deps.Sessions.Get(sessionID); found && deps.Sessions.IsActive(rec) {
 		remaining := time.Until(rec.Started.Add(time.Duration(rec.Duration) * time.Second))
 		return AuthResult{Accept: true,
-			ReplyMessage:   fmt.Sprintf("Session resumed: %dm remaining (delegated)", int(remaining.Minutes())),
+			ReplyMessage:   fmt.Sprintf("Session resumed: %s remaining (delegated)", formatDuration(int(remaining.Seconds()))),
 			SessionTimeout: max(1, int(remaining.Seconds())), AcctInterval: 60, Class: rec.Class,
 			LogMessage:   fmt.Sprintf("Reconnect: session=%s (delegated, %ds remaining)", sessionID, max(1, int(remaining.Seconds()))),
 			CreditAmount: rec.Amount, Unit: rec.Unit, MintURL: rec.Mint,
