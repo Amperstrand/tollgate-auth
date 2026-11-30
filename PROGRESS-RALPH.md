@@ -59,6 +59,20 @@ add a named flow entry if one is actually wanted.
 - packages_remove wpad-basic-mbedtls -> wpad-mbedtls verified present.
 - Golden uses GOLDENplaceholder..., no real secret.
 
+## Verified against the REAL cdk-cli 0.18.3 (this turn)
+- Successful receive: EXIT=0 + "Received: 2"  <-- NOT exit 1. The brief's
+  "exits 1 on success" is v0.16.0 only. #40's design parses the receipt and
+  ignores the exit code, so it is correct for BOTH versions. Noted on #40.
+- Malformed token: exit status 1 + "Encoded text cannot have a 6-bit remainder".
+- Fake-cdk-cli suite covers success-exit-0, success-exit-1, silent-after-swap,
+  garbage stdout. All 5 pass.
+
+## Unit-validation ordering PROVEN (this turn)
+- RedeemCalled==0 assertion is real. Mutation 1 (delete check) fails 2 tests.
+  Mutation 2 (move check AFTER Redeem) fails with "Redeem was called 1 times for
+  an unacceptable unit — proofs would be spent on a rejected credential".
+  That is the fund-loss property, pinned.
+
 ## Full live chain proven (server side)
 init -> compose up -> daemon boots -> real mint token -> shim -> Access-Accept,
 replay resumes. NOT proven: a real supplicant through a real AP radio.
