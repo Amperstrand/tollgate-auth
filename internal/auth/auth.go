@@ -79,6 +79,10 @@ type Dependencies struct {
 	AuthMode     string // "local" or "delegated"
 	SessiondURL  string
 	Ledger       *ledger.Ledger
+	// Journal, when set, records a durable intent BEFORE any money moves so a
+	// crash between the mint call and the reply is reconcilable instead of lost.
+	// Optional: an unset Journal leaves behaviour unchanged.
+	Journal *cashu.Journal
 }
 
 // SessionRecord tracks a single RADIUS session.
@@ -139,6 +143,11 @@ func (s *SessionStore) Save(rec *SessionRecord) error {
 
 	data, err := json.Marshal(rec)
 	if err != nil {
+		return err
+	}
+	// A first-ever save into a directory that does not exist must work: callers
+	// legitimately point Dir at a subdirectory of a fresh temp root.
+	if err := os.MkdirAll(s.Dir, 0700); err != nil {
 		return err
 	}
 	return os.WriteFile(s.Path(rec.MAC), data, 0600)
@@ -311,7 +320,37 @@ func processCashu(deps *Dependencies, cred radiusauth.PaymentCredential, session
 
 	switch state {
 	case cashu.StateUnspent:
+		// Persist the intent BEFORE the money moves. A crash between this call
+		// and the reply is then reconcilable: the record is on disk as pending,
+		// and an operator (or a restart pass) can ask the mint and decide.
+		// Without it, such a crash is indistinguishable from a token that was
+		// never presented.
+		var intent *cashu.Intent
+		if deps.Journal != nil {
+			intent, _ = deps.Journal.Begin(cashu.BeginIntent{
+				MAC:        sessionID,
+				MintURL:    tokenData.Mint,
+				AmountSats: int64(tokenData.Amount),
+				Unit:       tokenData.Unit,
+				Token:      cred.Value,
+			})
+		}
+
 		if err := deps.Verifier.Redeem(cred.Value); err != nil {
+			if cashu.IsUnconfirmedRedemption(err) {
+				// Funds MAY have moved. Leave the intent PENDING: that is the
+				// honest state, and it is what an operator reconciles against.
+				// Never invite a retry — the mint would refuse it as a replay.
+				return AuthResult{Accept: false,
+					ReplyMessage: "Rejected: payment could not be confirmed, do not retry — contact the operator",
+					LogMessage: fmt.Sprintf("RECONCILE REQUIRED: session=%s source=%s intent=%s reason=%s",
+						sessionID, cred.Source, intentRef(intent), err)}
+			}
+			// Anything else is a clean refusal: stable evidence the mint did not
+			// take the note, so the customer keeps their token and may retry.
+			if deps.Journal != nil && intent != nil {
+				_ = deps.Journal.Resolve(intent.Reference, cashu.IntentAbandoned, err.Error())
+			}
 			return AuthResult{Accept: false, ReplyMessage: "Rejected: payment processing failed, please try again",
 				LogMessage: fmt.Sprintf("Reject: redemption failed (%s): %v", cred.Source, err)}
 		}
@@ -322,7 +361,21 @@ func processCashu(deps *Dependencies, cred radiusauth.PaymentCredential, session
 			Mint: tokenData.Mint, Amount: tokenData.Amount, Unit: tokenData.Unit,
 			Started: time.Now(), Duration: seconds, Source: cred.Source,
 			PayType: radiusauth.PaymentCashu, Class: classStr}
-		deps.Sessions.Save(rec)
+		if err := deps.Sessions.Save(rec); err != nil {
+			// The money has moved but the session could not be persisted. Do not
+			// grant access we cannot record, and leave the intent pending so the
+			// value is not lost: this is an owed grant, not a failure.
+			if deps.Journal != nil && intent != nil {
+				_ = deps.Journal.Resolve(intent.Reference, cashu.IntentOwed,
+					"session could not be persisted: "+err.Error())
+			}
+			return AuthResult{Accept: false,
+				ReplyMessage: "Rejected: payment received but the session could not be created — contact the operator",
+				LogMessage:   fmt.Sprintf("OWED GRANT: session=%s amount=%d %s could not be persisted: %v", sessionID, tokenData.Amount, tokenData.Unit, err)}
+		}
+		if deps.Journal != nil && intent != nil {
+			_ = deps.Journal.Resolve(intent.Reference, cashu.IntentGranted, "session granted")
+		}
 		return AuthResult{Accept: true,
 			ReplyMessage:   fmt.Sprintf("Valid Cashu token: %d %s = %dm access from %s", tokenData.Amount, tokenData.Unit, minutes, tokenData.Mint),
 			SessionTimeout: seconds, AcctInterval: 60, Class: classStr,
@@ -421,4 +474,13 @@ func processCashuDelegated(deps *Dependencies, cred radiusauth.PaymentCredential
 			sessionID, seconds, result.CreditAmount, cred.Source),
 		CreditAmount: displayAmount, Unit: tokenData.Unit, MintURL: "delegated",
 		TokenHash: thash, PayType: string(radiusauth.PaymentCashu)}
+}
+
+// intentRef returns the journal reference for logging, or "-" when no journal is
+// configured. Never logs the token itself.
+func intentRef(i *cashu.Intent) string {
+	if i == nil {
+		return "-"
+	}
+	return i.Reference
 }
