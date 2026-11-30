@@ -1,0 +1,40 @@
+# Ralph loop — tollgate-auth → accessible RADIUS + conwrt NAS preset
+
+## PHASE 2 EXIT GATE: MET (see #59)
+Live, real mint (cdk-mintd 0.18.3 fakewallet), real 370-byte token, 198/172 split,
+through FreeRADIUS into a real daemon:
+  Reply-Message = "Valid Cashu token: 8 sat = 1m access from http://mintc:18383"
+  Session-Timeout = 80 / Acct-Interim-Interval = 60 / Class = "tg1:..."
+  RC=0  (Access-Accept)
+Replay same token -> "Session resumed: 1m remaining" (resume, not recharge).
+Caveat: driven via the shim directly, not through a live AP association.
+
+## 15 tollgate-auth PRs, all CI-gated; conwrt #924
+#40 receipt · #43 rate · #48 journal · #49 lock(comment) · #50 gonuts
+#51 replay claim · #52 init(+nsec) · #53 doctor(+nsec check) · #54 per-AP secrets
+#55 operator guide · #56 delegated report · #57 base64 padding
+#58 compose socket (host-networking) · **#59 split-token boundary (Access-Accept)**
+
+### Bugs found by RUNNING, not reading
+1. #59 `TokenSplitLen=200` is mid-quantum (194%4=2) -> no split token could EVER work.
+   #57 fixed tail padding but claimed "the only thing wrong" — wrong, corrected on PR.
+2. #58 compose published no shim port; FreeRADIUS is host-networked so service
+   names cannot resolve. Three loopback-in-container bugs in this repo so far.
+3. #52/#53 `init` never emitted TOLLGATE_OPERATOR_NSEC -> daemon crash loop.
+4. UNFILED: FreeRADIUS image ships `radsec` site enabled but lacks proto_auth.so;
+   radiusd -X refuses to start, -XC passes (doesn't load the site).
+5. UNFILED: scripts/mint-testnut.js still hardcodes a 200-byte split.
+
+### Environment facts (rebuild cost, don't rediscover)
+- Mint: `CDK_MINTD_WORK_DIR=... cdk-mintd config init --new-mint --file cfg.toml`,
+  then `cdk-mintd --work-dir DIR`. Needs env: mnemonic + stripped postgres blocks.
+- MUST listen 0.0.0.0 and live INSIDE compose net (mintc) — ufw INPUT DROP blocks
+  bridge->host, and 127.0.0.1 inside a container is the container.
+- Daemon needs `TOLLGATE_TEST_MINT_PATTERN` to allowlist the mint URL
+  (TOLLGATE_MINT alone is NOT the allowlist).
+- shim args: `<username> <mac> [password] [cleartext] [nas-id] [client-ip]`.
+- eapol_test v2.10 in debian:stable-slim aborts (wpa_init_conf); use the shim.
+
+## BLOCKED (needs Felix)
+- GHCR anonymous pull 403 — no pull-only path (Phase 2.3).
+- Phase 4 hardware EAP: needs a live client; test_status stays honest.

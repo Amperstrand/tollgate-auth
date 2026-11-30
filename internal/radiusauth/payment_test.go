@@ -643,3 +643,45 @@ func TestExtractPaymentAcceptsRealShapedToken(t *testing.T) {
 		t.Fatalf("366-byte token did not round-trip (ok=%v, match=%v)", ok, cred.Value == token)
 	}
 }
+
+// Both halves must fit a RADIUS string attribute for ANY token length, not just
+// the ones that happen to work with a downward search from the target.
+//
+// SplitToken searched downward from TokenSplitLen, which finds nothing when the
+// lower bound of the feasible window (len-253) is itself unaligned. For a
+// 454-byte token the window starts at 201, 201-6=195 and 195%4!=0, so the search
+// exhausted and the tail overflowed to 254 — one byte over the attribute limit,
+// which FreeRADIUS drops.
+func TestSplitTokenHonoursBothAttributeLimits(t *testing.T) {
+	alphabet := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	for total := 300; total <= 500; total++ {
+		base := total - cashuTokenPrefixLen
+		if base%base64Quantum != 0 {
+			continue
+		}
+		p := make([]byte, base)
+		for i := range p {
+			p[i] = alphabet[i%64]
+		}
+		token := "cashuB" + string(p)
+
+		pw, un := SplitToken(token, TokenSplitLen)
+		if pw+un != token {
+			t.Fatalf("total=%d: split lost bytes", total)
+		}
+		if len(pw) > radAttrMaxLen {
+			t.Fatalf("total=%d: password %d exceeds attribute limit %d", total, len(pw), radAttrMaxLen)
+		}
+		if len(un) > radAttrMaxLen {
+			t.Fatalf("total=%d: username %d exceeds attribute limit %d", total, len(un), radAttrMaxLen)
+		}
+		if (len(pw)-cashuTokenPrefixLen)%base64Quantum != 0 {
+			t.Fatalf("total=%d: password unaligned (%d)", total, len(pw))
+		}
+		// And it must still be recognised and reassemble.
+		cred, ok := ExtractPayment(un, pw, "")
+		if !ok || cred.Value != token {
+			t.Fatalf("total=%d: did not round-trip", total)
+		}
+	}
+}

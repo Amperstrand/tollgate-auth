@@ -126,17 +126,34 @@ func SplitToken(token string, target int) (password, username string) {
 		prefix = cashuTokenPrefixLen
 	}
 
-	// Largest aligned L not above target that leaves an attribute-legal tail.
+	// Every cut must satisfy BOTH attribute limits, so the feasible window is
+	// [len(token)-radAttrMaxLen, radAttrMaxLen]. Searching downward from the
+	// target alone is not enough: for a 454-byte token the window starts at 201,
+	// and 201-6=195 is not a multiple of 4, so the search exhausts and the tail
+	// overflows to 254 — one octet over the limit, which FreeRADIUS drops.
+	// Prefer the aligned point closest to the target.
+	lo := len(token) - radAttrMaxLen
+	if lo < prefix+base64Quantum {
+		lo = prefix + base64Quantum
+	}
+	hi := radAttrMaxLen
+	if hi > len(token)-1 {
+		hi = len(token) - 1
+	}
 	best := -1
-	for l := target; l > prefix; l-- {
+	bestDist := len(token) + 1
+	for l := lo; l <= hi; l++ {
 		if (l-prefix)%base64Quantum != 0 {
 			continue
 		}
-		if len(token)-l > radAttrMaxLen {
-			continue
+		d := l - target
+		if d < 0 {
+			d = -d
 		}
-		best = l
-		break
+		if d < bestDist {
+			bestDist = d
+			best = l
+		}
 	}
 	if best < 0 {
 		// No aligned point fits; keep the halves attribute-legal even if the
