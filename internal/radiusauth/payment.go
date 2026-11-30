@@ -41,9 +41,15 @@ const (
 // macPattern validates Calling-Station-Id: hex digits, colons, dashes, dots, or empty.
 var macPattern = regexp.MustCompile(`^[0-9a-fA-F:\-\.]*$`)
 
-// base64urlPattern matches strings that contain only base64url characters.
-// Used to detect the tail portion of a split Cashu token in the username field.
-var base64urlPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+// base64urlPattern matches the tail portion of a split Cashu token in the
+// username field.
+//
+// The trailing '=*' is required: cdk-cli emits standard base64, so a 178-byte
+// tail routinely ends in '=' or '=='. The earlier pattern ^[A-Za-z0-9_-]+$
+// rejected padding, so the split only reassembled when the tail happened to have
+// none — real tokens ending in '=' were rejected as "no valid payment credential
+// found". Observed live against FreeRADIUS with a tail of "...qGW2vsg=".
+var base64urlPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+=*$`)
 
 // SanitizeMAC strips separators and validates MAC address format.
 // Returns the clean hex-only MAC and whether it's valid.
