@@ -31,9 +31,21 @@ Caveat: driven via the shim directly, not through a live AP association.
    (gonuts-tollgate has issues AND discussions disabled). Stated honestly: the
    callers I read fail SAFE; it is a conformance gap, not a proven fund loss.
 
-## Remaining known bug (unfiled, small)
-- Reply text says "4 sat = 0m access" while Session-Timeout=40 — integer minutes
-  of a sub-minute session in the reply formatter.
+6. FIXED #61: reply said "4 sat = 0m access" beside Session-Timeout=40, AND
+   "0m remaining" on resume at 30s left. formatDuration() -> 40s / 1m / 1m30s.
+   Verified live BOTH paths: "= 40s access" + Session-Timeout=40;
+   "30s remaining" + Session-Timeout=30.
+
+## Phase 3 flow question RESOLVED (no flow added)
+scripts/flows/ is a curated onboarding set: only "tollgate" appears in 2 files out
+of ~30 registry presets. radius-nas IS reachable via profile/builder.py:595
+(cfg.use_cases iterates the registry) and is covered by
+test_use_case_transport_sweep.py REQUIRED_PARAMS. Said so on #924 and offered to
+add a named flow entry if one is actually wanted.
+
+## Full live chain proven (server side)
+init -> compose up -> daemon boots -> real mint token -> shim -> Access-Accept,
+replay resumes. NOT proven: a real supplicant through a real AP radio.
 
 ### Environment facts (rebuild cost, don't rediscover)
 - Mint: `CDK_MINTD_WORK_DIR=... cdk-mintd config init --new-mint --file cfg.toml`,
