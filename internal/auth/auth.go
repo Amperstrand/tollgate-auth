@@ -145,9 +145,32 @@ func (s *SessionStore) Save(rec *SessionRecord) error {
 	// leave a truncated JSON record in place of the previous good one. A paid
 	// customer whose session file is corrupt has no recovery path. Same
 	// pattern as internal/ocpi/store_persist.go:215.
+	if err := os.MkdirAll(s.Dir, 0700); err != nil {
+		return err
+	}
 	path := s.Path(rec.MAC)
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
+
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	// fsync BEFORE the rename. Rename makes the directory entry atomic but says
+	// nothing about the file's contents reaching disk, so without this a power
+	// loss can leave a correctly-named ZERO-LENGTH session — the same loss the
+	// temp-file dance exists to prevent, just harder to spot.
+	if err := f.Sync(); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
