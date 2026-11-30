@@ -1,4 +1,4 @@
-.PHONY: build build-linux build-radius build-ocpi build-settle build-daemon build-shim build-shell deploy deploy-radius deploy-ocpi deploy-all deploy-settle deploy-daemon deploy-jail deploy-faucet deploy-radius-config deploy-certs deploy-systemd-units deploy-docker-host-deps test test-unit test-race test-accounting test-radius-local test-all-available test-e2e test-freeradius-config clean install-hooks docker-build docker-build-all docker-up docker-up-dev docker-up-prod docker-down docker-logs docker-logs-follow docker-ps docker-shell docker-settle-run docker-validate
+.PHONY: build build-linux build-radius build-ocpi build-settle build-daemon build-shim build-shell build-init build-doctor deploy deploy-radius deploy-ocpi deploy-all deploy-settle deploy-daemon deploy-jail deploy-faucet deploy-radius-config deploy-certs deploy-systemd-units deploy-docker-host-deps test test-unit test-race test-accounting test-radius-local test-all-available test-e2e test-freeradius-config clean install-hooks docker-build docker-build-all docker-up docker-up-dev docker-up-prod docker-down docker-logs docker-logs-follow docker-ps docker-shell docker-settle-run docker-validate
 
 TOLLGATE_RS_DIR ?= $(HOME)/src/tollgate-rs
 
@@ -8,6 +8,7 @@ OCPI_BINARY := tollgate-auth-ocpi
 DAEMON_BINARY := tollgate-daemon
 SHIM_BINARY := tollgate-shim
 SHELL_BINARY := tollgate-shell
+INIT_BINARY := tollgate-auth-init
 REMOTE_USER := root
 REMOTE_HOST := nodns.shop
 REMOTE_PORT := 22
@@ -18,6 +19,12 @@ build:
 
 build-linux:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o $(SSH_BINARY) ./cmd/tollgate-auth-ssh
+
+build-doctor:
+	go build -o tollgate-auth-doctor ./cmd/tollgate-auth-doctor/
+
+build-init:
+	go build -o $(INIT_BINARY) ./cmd/tollgate-auth-init/
 
 build-radius:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o $(RADIUS_BINARY) ./cmd/tollgate-auth-radius/
