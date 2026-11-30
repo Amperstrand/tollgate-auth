@@ -16,10 +16,25 @@
 # Possible, but adds a runtime file dependency. The wrapper keeps the
 # shim source clean and the configuration in one obvious place.
 #
-# Update TOLLGATE_SOCKET below if the daemon's TCP port changes.
-# Default: tcp://127.0.0.1:18094 (the canonical port per deploy-containers.sh).
+# The fallback below MUST match the FreeRADIUS image's own ENV
+# (docker/freeradius/Dockerfile: ENV TOLLGATE_SOCKET=tcp://tollgate-daemon:8094).
+# Because rlm_exec strips the environment, the fallback is what actually runs —
+# so if the two disagree, the image is configured correctly and still dials the
+# wrong address.
+#
+# It must NOT be a loopback address. Inside the FreeRADIUS container 127.0.0.1
+# is that container, not the daemon, and not the host: using a loopback default
+# here produced
+#   Shim error: dial tcp 127.0.0.1:18094: connect: connection refused
+#   Reply-Message = "Rejected: auth daemon unavailable"
+# on every request in the compose stack, with nothing in the log explaining
+# why. docker/deploy-containers.sh uses host networking and publishes the
+# daemon on host port 18094, so it sets TOLLGATE_SOCKET explicitly — that path
+# is unaffected by this default.
+#
+# Override with TOLLGATE_SOCKET when running the wrapper by hand or in a test.
 set -eu
 
-export TOLLGATE_SOCKET="${TOLLGATE_SOCKET:-tcp://127.0.0.1:18094}"
+export TOLLGATE_SOCKET="${TOLLGATE_SOCKET:-tcp://tollgate-daemon:8094}"
 
 exec /usr/local/bin/tollgate-shim "$@"

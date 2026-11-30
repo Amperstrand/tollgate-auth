@@ -61,8 +61,10 @@ services:
       # Publish HTTP API on loopback only — caddy proxies public traffic
       - "127.0.0.1:8091:8091"
     environment:
-      # Unix socket for shim — switch to tcp://tollgate-daemon:8094 if you
-      # prefer TCP (requires shim refactor; see docker/README.md § "Shim connection")
+      # Unix socket for shim, on the shared tollgate-run volume. The FreeRADIUS
+      # container sees the same volume, but rlm_exec strips the env so the shim
+      # cannot be told about it from here. Leave this as the Unix socket unless
+      # you also change scripts/tollgate-shim-tcp-wrapper.sh.
       TOLLGATE_SOCKET: "/run/tollgate/tollgate.sock"
       TOLLGATE_HTTP_ADDR: ":8091"
       TOLLGATE_BASE_DIR: "/opt/tollgate-auth"
@@ -193,7 +195,7 @@ services:
     environment:
       # Default to Unix socket via shared volume. Switch to TCP if shim
       # refactor is deployed:
-      #   TOLLGATE_SOCKET: "tcp://127.0.0.1:8094"
+      #   TOLLGATE_SOCKET: "tcp://tollgate-daemon:8094"
       TOLLGATE_SOCKET: "/run/tollgate/tollgate.sock"
       TOLLGATE_AUTH_MODE: "local"
     volumes:
