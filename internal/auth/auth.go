@@ -141,7 +141,20 @@ func (s *SessionStore) Save(rec *SessionRecord) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.Path(rec.MAC), data, 0600)
+	// Write to a sibling temp file then rename, so a crash mid-write cannot
+	// leave a truncated JSON record in place of the previous good one. A paid
+	// customer whose session file is corrupt has no recovery path. Same
+	// pattern as internal/ocpi/store_persist.go:215.
+	path := s.Path(rec.MAC)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp) // do not leave a stale temp file behind
+		return err
+	}
+	return nil
 }
 
 func (s *SessionStore) Remove(mac string) {
