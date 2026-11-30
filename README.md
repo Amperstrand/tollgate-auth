@@ -182,7 +182,7 @@ The daemon (`tollgate-daemon`) is the primary auth path for WiFi (FreeRADIUS) an
 ### Why daemon mode exists
 
 - **Performance**: Startup latency drops from ~800ms (exec binary) to ~5-20ms (daemon request)
-- **Persistent state**: Wallet stays warm, sessions tracked in memory, replay guard cached
+- **Persistent state**: Wallet stays warm, sessions tracked in memory, token hashes cached
 - **Concurrent-safe**: Handles multiple simultaneous auth requests via goroutines and sync primitives
 - **Secrets isolation**: Operator private key (`TOLLGATE_OPERATOR_NSEC`) lives in the daemon, not in the shim
 
@@ -259,7 +259,7 @@ The Cashu token does triple duty:
 
 Currently configured for test mints only (`(?i)test` in hostname). To accept real-value tokens, change the mint allowlist regex and remove the test-only constraint.
 
-> **Demo mode:** LNURL-withdraw codes (`lnurlw...`) are accepted without claiming the underlying Lightning payment. They grant 1 hour of access, replay-protected by hash. This keeps the demo frictionless.
+> **LNURL-withdraw is disabled.** `lnurlw...` codes are rejected outright; only Cashu tokens authenticate. Replay protection for Cashu comes from the mint's NUT-03 swap: once proofs are spent, the mint refuses them, so a replayed token cannot buy a second session.
 
 ### Configuration examples for non-WiFi use cases
 
@@ -541,13 +541,13 @@ The CI runs on every push to `main`. All tests are strict — a single failure s
 
 - `go test ./...` — Full test suite with race detector (`-race`)
 - `go test -v ./internal/auth/...` — Auth pipeline tests (local and delegated modes)
-- `go test -v ./internal/cashu/...` — Cashu decode, verify, replay guard tests
+- `go test -v ./internal/cashu/...` — Cashu decode, verify, and NUT-07 state tests
 - `go test -v ./internal/radius/...` — RADIUS attribute and session state tests
 
 **E2E tests (against live server):**
 
 1. Fresh `lnurlw` → Accept + Reply-Message
-2. Same code again → Reject (replay protection)
+2. Same token again → Reject (proofs already spent; the mint refuses the NUT-03 swap)
 3. Same MAC, different code → Accept (session reconnection)
 4. `lnurlw` in password field → Accept
 5. Uppercase `LNURLW` → Accept
@@ -577,7 +577,7 @@ Two audit windows have been completed. The full consolidated report is at [docs/
 
 | Finding | Severity | Status |
 |---------|----------|--------|
-| Token replay race condition (non-atomic check+mark) | HIGH | **Fixed** — `CheckAndMark()` with `flock(LOCK_EX)` |
+| Token replay race condition (non-atomic check+mark) | HIGH | **Resolved** — the local file guard was removed in 03e8c43; the mint's NUT-03 swap is atomic, so there is no local check-to-mark window to race |
 | Command injection surface (loose input validation) | HIGH | **Fixed** — strict allowlist validators (`isValidCashuToken`, `isValidLNURLw`) |
 | SSRF via attacker-controlled mint URL | HIGH | **Fixed** — `isSafeMintURL()` blocks private/local IPs |
 | Legacy `users` file `Exec-Program-Wait` shell injection | HIGH | **Fixed** — removed, replaced with reject-all fallback |
@@ -637,7 +637,7 @@ This is **intentional** — the deployment is designed for open onboarding. Any 
 
 **No rate limiting**
 
-This is **intentional** — the deployment prioritizes frictionless access over brute-force protection. Test tokens are free (zero monetary value), and the replay guard prevents reuse. For production with real-value tokens, implement rate limiting at the daemon or FreeRADIUS layer.
+This is **intentional** — the deployment prioritizes frictionless access over brute-force protection. Test tokens are free (zero monetary value), and the mint's NUT-03 swap prevents reuse. For production with real-value tokens, implement rate limiting at the daemon or FreeRADIUS layer.
 
 ## Deployment Security
 
@@ -830,7 +830,7 @@ The core concept is validated — Cashu tokens work as RADIUS credentials. Secur
 
 **Resolved in security audit Window 1** (2025-06-12):
 - ~~BlastRADIUS mitigations disabled~~ — **NOT vulnerable** (EAP-TTLS forces Message-Authenticator)
-- ~~Token replay race condition~~ — **FIXED** (`CheckAndMark()` with flock)
+- ~~Token replay race condition~~ — **RESOLVED** by removing the local guard (03e8c43); the mint's NUT-03 swap is atomic and is the actual protection
 - ~~Command injection surface~~ — **FIXED** (strict allowlist validators, execve confirmed safe)
 - ~~SSRF via mint URL~~ — **FIXED** (`isSafeMintURL()` blocks private IPs)
 - ~~Legacy users file shell injection~~ — **FIXED** (removed Exec-Program-Wait)
