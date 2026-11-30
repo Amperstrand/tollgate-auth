@@ -5,6 +5,7 @@ import (
 	"net"
 	"strings"
 
+	"tollgate-auth/internal/auth"
 	"tollgate-auth/internal/cashu"
 	"tollgate-auth/internal/fakeverity"
 	"tollgate-auth/internal/sessiond"
@@ -94,7 +95,7 @@ func processSSHLlocal(deps *SSHDependencies, username string, tokenData *cashu.T
 		}
 	}
 
-	seconds := tokenData.Amount * RateSecPerSat
+	seconds := int(int64(tokenData.Amount) * auth.RateSecPerSat())
 	return AuthDecision{
 		Accept:    true,
 		Guest:     guest,

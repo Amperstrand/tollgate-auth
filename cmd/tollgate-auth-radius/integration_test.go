@@ -34,14 +34,20 @@ func TestE2ECashuAcceptFullFlow(t *testing.T) {
 	if !result.Accept {
 		t.Fatalf("expected Accept, got Reject: %s", result.ReplyMessage)
 	}
-	if result.SessionTimeout != 80 {
-		t.Errorf("SessionTimeout = %d, want 80", result.SessionTimeout)
+	// Derived from the documented rate, not hardcoded: this assertion used to
+	// pin 80 (8 sat x 10 s/sat) while the README promised 1 sat = 1 min, and it
+	// additionally required the reply to say "1m" for 8 sat — the wrong number
+	// baked into a user-facing string.
+	wantTimeout := int(8 * auth.RateSecPerSat())
+	if result.SessionTimeout != wantTimeout {
+		t.Errorf("SessionTimeout = %d, want %d", result.SessionTimeout, wantTimeout)
 	}
 	if !strings.Contains(result.ReplyMessage, "8 sat") {
 		t.Errorf("ReplyMessage should contain '8 sat': %q", result.ReplyMessage)
 	}
-	if !strings.Contains(result.ReplyMessage, "1m") {
-		t.Errorf("ReplyMessage should contain '1m': %q", result.ReplyMessage)
+	wantMinutes := fmt.Sprintf("%dm", wantTimeout/60)
+	if !strings.Contains(result.ReplyMessage, wantMinutes) {
+		t.Errorf("ReplyMessage should contain %q: %q", wantMinutes, result.ReplyMessage)
 	}
 
 	sessionPath := deps.Sessions.Path(mac)
@@ -99,8 +105,13 @@ func TestE2ESplitTokenFullFlow(t *testing.T) {
 	if !result.Accept {
 		t.Fatalf("expected Accept: %s", result.ReplyMessage)
 	}
-	if result.SessionTimeout != 80 {
-		t.Errorf("SessionTimeout = %d, want 80", result.SessionTimeout)
+	// Derived from the documented rate, not hardcoded: this assertion used to
+	// pin 80 (8 sat x 10 s/sat) while the README promised 1 sat = 1 min, and it
+	// additionally required the reply to say "1m" for 8 sat — the wrong number
+	// baked into a user-facing string.
+	wantTimeout := int(8 * auth.RateSecPerSat())
+	if result.SessionTimeout != wantTimeout {
+		t.Errorf("SessionTimeout = %d, want %d", result.SessionTimeout, wantTimeout)
 	}
 }
 
@@ -139,7 +150,7 @@ func TestE2EMultipleAmounts(t *testing.T) {
 			if !result.Accept {
 				t.Fatalf("expected Accept: %s", result.ReplyMessage)
 			}
-			wantTimeout := amount * 10
+			wantTimeout := int(int64(amount) * auth.RateSecPerSat())
 			if result.SessionTimeout != wantTimeout {
 				t.Errorf("SessionTimeout = %d, want %d", result.SessionTimeout, wantTimeout)
 			}

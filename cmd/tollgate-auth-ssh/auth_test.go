@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"tollgate-auth/internal/auth"
 	"tollgate-auth/internal/cashu"
 	"tollgate-auth/internal/fakeverity"
 	"tollgate-auth/internal/sessiond"
@@ -59,8 +60,10 @@ func TestProcessSSHAuth_Local_ValidToken_Accept(t *testing.T) {
 	if !decision.Accept {
 		t.Fatalf("expected Accept, got Reject: %s", decision.Error)
 	}
-	if decision.Seconds != 8*10 {
-		t.Errorf("Seconds = %d, want %d", decision.Seconds, 8*10)
+	// 8 sats at the documented rate (1 sat = 1 min). This assertion used to
+	// hardcode 8*10, pinning the code to a rate the README contradicts.
+	if want := int(8 * auth.RateSecPerSat()); decision.Seconds != want {
+		t.Errorf("Seconds = %d, want %d", decision.Seconds, want)
 	}
 	if decision.TokenData == nil {
 		t.Fatal("TokenData should not be nil on Accept")
@@ -455,15 +458,18 @@ func TestProcessSSHAuth_Delegated_AlreadySpent_Reject(t *testing.T) {
 // --- Table-driven tests ---
 
 func TestProcessSSHAuth_Local_MultipleAmounts(t *testing.T) {
+	// wantSec is derived from the shipped rate rather than hardcoded. The old
+	// table pinned 10 s/sat for every amount, which is exactly the defect: it
+	// made the test agree with the code and disagree with the README.
 	tests := []struct {
 		amount  int
 		wantSec int
 	}{
-		{1, 10},
-		{8, 80},
-		{30, 300},
-		{60, 600},
-		{100, 1000},
+		{1, int(1 * auth.RateSecPerSat())},
+		{8, int(8 * auth.RateSecPerSat())},
+		{30, int(30 * auth.RateSecPerSat())},
+		{60, int(60 * auth.RateSecPerSat())},
+		{100, int(100 * auth.RateSecPerSat())},
 	}
 
 	for _, tc := range tests {
