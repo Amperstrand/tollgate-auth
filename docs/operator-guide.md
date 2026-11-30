@@ -137,6 +137,42 @@ chmod 640 /etc/freeradius/3.0/certs/*.pem
 
 Update `/etc/freeradius/3.0/radsec.conf` with your domain paths.
 
+## Install and preflight
+
+Two commands, in this order. `init` writes the files; `doctor` tells you whether
+the result can actually authenticate a guest.
+
+```bash
+tollgate-auth init -out /etc/tollgate \
+  -server-host radius.example.com \
+  -ap-address 203.0.113.7 \
+  -mint https://mint.example.com
+
+tollgate-auth doctor -dir /etc/tollgate
+```
+
+`init` produces `secrets.env` (mode 0600), `clients.conf` scoped to the AP, and
+`ap-onboarding.txt` — the exact uci block for the AP, plus a matching
+`eapol_test` command. Feed those values to the conwrt `radius-nas` preset, or
+paste them into the AP by hand.
+
+`doctor` exits non-zero when the install cannot serve, and names the specific
+thing that is wrong. It checks:
+
+- `secrets.env` exists and is mode 0600 (it holds the operator nsec)
+- `TOLLGATE_MINT` is set — empty means every token is rejected as untrusted,
+  which looks like a mint fault rather than a config fault
+- `clients.conf` does not carry a published placeholder secret, and the shared
+  secret is at least 16 characters
+- the wallet directory is **actually writable** (it writes a probe file, because
+  a mode check lies when the directory is owned by another user)
+- `cdk-cli` is present and executable
+
+Run `doctor` before pointing an AP here, and again after any upgrade. A healthy
+install is silent apart from an `ok` line per check — if it starts warning about
+things you consider fine, the checks are wrong and should be fixed rather than
+ignored.
+
 ## AP Setup with conwrt
 
 How to flash an AP with Nostr identity for revenue attribution.
