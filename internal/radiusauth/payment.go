@@ -9,6 +9,8 @@ package radiusauth
 import (
 	"regexp"
 	"strings"
+
+	"tollgate-auth/internal/cashu"
 )
 
 // PaymentType identifies the kind of payment credential.
@@ -28,15 +30,131 @@ type PaymentCredential struct {
 
 // Constants for input validation and split-token detection.
 const (
-	// TokenSplitLen is the byte length at which Cashu DLEQ tokens are split
-	// across RADIUS password and username fields (378-byte token → 200 + 178).
-	// No-DLEQ tokens are ~230 bytes and fit in a single field — no split needed.
+	// TokenSplitLen is the TARGET password length when splitting a Cashu DLEQ
+	// token across the RADIUS password and User-Name attributes.
+	//
+	// It is a target, not an exact length. See SplitToken: a split must land on a
+	// base64 quantum boundary, so the actual password length is adjusted to the
+	// nearest valid boundary at or below this value.
+	//
+	// 200 was previously treated as exact and that is arithmetically impossible
+	// for a "cashuB"-prefixed token: 200-6 = 194, and 194%4 == 2, so the password
+	// ends mid-quantum and is not decodable base64 on its own.
 	TokenSplitLen = 200
+
+	// cashuTokenPrefixLen is len("cashuB") — the ASCII prefix ahead of the
+	// base64 payload. Split boundaries must be aligned relative to this.
+	cashuTokenPrefixLen = 6
+
+	// base64Quantum is the number of base64 chars per 3 decoded bytes.
+	base64Quantum = 4
+
+	// radAttrMaxLen is the RFC 2865 limit for a RADIUS string attribute
+	// (User-Name, User-Password). A split half exceeding this cannot be
+	// carried in one attribute.
+	radAttrMaxLen = 253
 
 	// MaxInputLen is the maximum allowed length for username/password fields
 	// to prevent abuse.
 	MaxInputLen = 8192
 )
+
+// isSplitHead reports whether s can be the password half of a split Cashu token.
+//
+// Deliberately structural rather than an exact length: the split point depends on
+// the token's total length and must land on a base64 quantum boundary, so pinning
+// one number rejects every token whose length differs. The head must carry a Cashu
+// prefix, be long enough to be a meaningful portion of a DLEQ token, and leave room
+// for a non-empty tail (checked by the caller, which owns the username half).
+//
+// The lower bound is the shortest head that can still hold a real payload; below
+// this the "split" is far more likely to be a truncated or corrupt single-field
+// value, which should fall through to the standalone branches and be rejected there
+// with an accurate message.
+func isSplitHead(s string) bool {
+	if !IsCashuToken(s) {
+		return false
+	}
+	// Must fit a RADIUS string attribute.
+	if len(s) > radAttrMaxLen {
+		return false
+	}
+	// A DLEQ token carries ~180+ bytes of proofs; a head shorter than half the
+	// attribute budget cannot be the majority of a real token.
+	if len(s) < TokenSplitLen/2 {
+		return false
+	}
+	// Decisive test: a genuine head is a TRUNCATED token, so it must fail to
+	// decode on its own. Without this, a complete token in the password field
+	// plus any base64url User-Name (a MAC, an identity, a session id) is
+	// misread as a split: the pair is concatenated and the trailing username is
+	// silently appended to the token, producing a corrupt value. That is exactly
+	// what a live run did before this check existed.
+	//
+	// Decoding is pure — no network, no keyset lookup — so this is cheap.
+	if _, err := cashu.DecodeToken(s); err == nil {
+		return false // a complete token: not a split head
+	}
+	return true
+}
+
+// SplitToken splits a Cashu token into (password, username) halves such that
+// password+username == token, each half fits a RADIUS string attribute, and the
+// password half is itself valid base64 after its "cashuB" prefix.
+//
+// Why this exists: the split convention was duplicated in two places that each
+// assumed 200 bytes — scripts/mint-testnut.js and the len(password)==TokenSplitLen
+// guard in ExtractPayment. Neither accounted for base64 quantum alignment, so a
+// real 366-byte token produced a password that failed to decode:
+//
+//	Reject: cashu decode failed (split-cleartext+username):
+//	  V4 base64 decode error: illegal base64 data at input byte 196
+//
+// and splitting on a valid boundary instead made ExtractPayment ignore the pair
+// entirely, because it demanded exactly 200. Both paths are closed.
+//
+// The password keeps as much of the payload as fits: the largest length L such
+// that (L - 6) is a multiple of 4, L <= target, L <= radAttrMaxLen, and the
+// remainder also fits radAttrMaxLen. Falls back to a 50/50 split for tokens too
+// large for that shape, so the halves stay attribute-legal.
+func SplitToken(token string, target int) (password, username string) {
+	if target <= 0 || target > radAttrMaxLen {
+		target = TokenSplitLen
+	}
+	prefix := 0
+	if IsCashuToken(token) {
+		prefix = cashuTokenPrefixLen
+	}
+
+	// Largest aligned L not above target that leaves an attribute-legal tail.
+	best := -1
+	for l := target; l > prefix; l-- {
+		if (l-prefix)%base64Quantum != 0 {
+			continue
+		}
+		if len(token)-l > radAttrMaxLen {
+			continue
+		}
+		best = l
+		break
+	}
+	if best < 0 {
+		// No aligned point fits; keep the halves attribute-legal even if the
+		// password is not self-decodable. A rejected token is better than an
+		// oversized attribute FreeRADIUS silently drops.
+		best = target
+		if len(token)-best > radAttrMaxLen {
+			best = len(token) - radAttrMaxLen
+		}
+		if best < 0 {
+			best = len(token) / 2
+		}
+	}
+	if best > len(token) {
+		best = len(token)
+	}
+	return token[:best], token[best:]
+}
 
 // macPattern validates Calling-Station-Id: hex digits, colons, dashes, dots, or empty.
 var macPattern = regexp.MustCompile(`^[0-9a-fA-F:\-\.]*$`)
@@ -161,20 +279,28 @@ func ExtractPayment(username, password, clearTextPw string) (PaymentCredential, 
 	if IsValidLNURLw(clearTextPw) {
 		return PaymentCredential{Value: clearTextPw, Source: "cleartext-password", Type: PaymentLNURLW}, true
 	}
-	// Split token: password is the first TokenSplitLen bytes of a 378-byte DLEQ token.
-	// Only triggers when password starts with cashuB AND is exactly TokenSplitLen bytes
-	// AND username is base64url-only.
-	if IsValidCashuToken(password) && len(password) == TokenSplitLen &&
-		IsBase64url(username) && !IsCashuToken(username) && !IsLNURLw(username) {
+	// Split token: password is the head of a Cashu token and username is the
+	// base64url tail. Recognised by STRUCTURE, not by an exact byte count.
+	//
+	// This used to require len(password) == TokenSplitLen (200) exactly. That is
+	// arithmetically impossible for a "cashuB" token: 200-6 = 194 and 194%4 == 2,
+	// so such a password ends mid-base64-quantum and cannot decode. And any
+	// aligned length (198, 202, ...) was rejected by the == guard, falling
+	// through to the standalone-password branch and failing with
+	// "V4 CBOR decode error: unexpected EOF".
+	//
+	// Accept the whole plausible range instead: the head must start with a Cashu
+	// prefix, be long enough to be a real split of a DLEQ token, and the tail must
+	// be base64url-only and reassemble under MaxInputLen.
+	if isSplitHead(password) && IsBase64url(username) && !IsCashuToken(username) && !IsLNURLw(username) {
 		fullToken := password + username
-		if sanitizeInput(fullToken) {
+		if len(fullToken) <= MaxInputLen && sanitizeInput(fullToken) {
 			return PaymentCredential{Value: fullToken, Source: "split-password+username", Type: PaymentCashu}, true
 		}
 	}
-	if IsValidCashuToken(clearTextPw) && len(clearTextPw) == TokenSplitLen &&
-		IsBase64url(username) && !IsCashuToken(username) && !IsLNURLw(username) {
+	if isSplitHead(clearTextPw) && IsBase64url(username) && !IsCashuToken(username) && !IsLNURLw(username) {
 		fullToken := clearTextPw + username
-		if sanitizeInput(fullToken) {
+		if len(fullToken) <= MaxInputLen && sanitizeInput(fullToken) {
 			return PaymentCredential{Value: fullToken, Source: "split-cleartext+username", Type: PaymentCashu}, true
 		}
 	}
