@@ -39,6 +39,13 @@ volumes:
   # Named volumes for state that survives container recreation
   tollgate-ledger:
     driver: local
+  # SINGLE WRITER ONLY: tollgate-daemon and tollgate-auth-ocpi both mount this
+  # volume read-write, but only ONE process may own a cdk-cli wallet database at
+  # a time. Concurrent `cdk-cli receive` against the same wallet dir can lose
+  # funds, not merely error. The arrangement is safe today only because OCPI
+  # defaults to verify-only (TOLLGATE_OCPI_REDEEM != true) and never invokes
+  # cdk-cli. If you set TOLLGATE_OCPI_REDEEM=true, either give OCPI its own
+  # wallet volume or stop the daemon's redemption path first.
   tollgate-wallet:
     driver: local
   tollgate-run:
