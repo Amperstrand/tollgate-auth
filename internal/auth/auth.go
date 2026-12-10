@@ -312,6 +312,15 @@ func processCashu(deps *Dependencies, cred radiusauth.PaymentCredential, session
 	switch state {
 	case cashu.StateUnspent:
 		if err := deps.Verifier.Redeem(cred.Value); err != nil {
+			var rec *cashu.ReconcileError
+			if cashu.AsReconcile(err, &rec) {
+				// Funds may have moved: do NOT invite a retry, which the mint
+				// would refuse as a replay, and do NOT log the raw output at
+				// guest-visible level. This needs an operator.
+				return AuthResult{Accept: false,
+					ReplyMessage: "Rejected: payment could not be confirmed, do not retry — contact the operator",
+					LogMessage:   fmt.Sprintf("RECONCILE REQUIRED: session=%s source=%s token=%s reason=%s", sessionID, cred.Source, rec.TokenPrefix, rec.Reason)}
+			}
 			return AuthResult{Accept: false, ReplyMessage: "Rejected: payment processing failed, please try again",
 				LogMessage: fmt.Sprintf("Reject: redemption failed (%s): %v", cred.Source, err)}
 		}
