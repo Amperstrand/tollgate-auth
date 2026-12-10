@@ -12,14 +12,13 @@ import (
 
 var (
 	walletDir     = getenv("WALLET_DIR", "/var/lib/cashu-wallet")
-	rateSecPerSat = 60
 	cashuVerifier fakeverity.Verifier
 )
 
 func initCashu() {
 	if _, err := os.Stat(walletDir); err == nil {
 		cashuVerifier = fakeverity.NewProductionVerifier(walletDir)
-		log.Printf("[tollgate-fcd] Cashu verifier initialized (wallet=%s, rate=%ds/sat)", walletDir, rateSecPerSat)
+		log.Printf("[tollgate-fcd] Cashu verifier initialized (wallet=%s, rate=%ds/sat)", walletDir, auth.RateSecPerSat())
 	} else {
 		log.Printf("[tollgate-fcd] Wallet dir %s not found, Cashu verification disabled", walletDir)
 	}
@@ -57,7 +56,7 @@ func verifyCashuToken(token string) cashuResult {
 		if err := cashuVerifier.Redeem(token); err != nil {
 			return cashuResult{Accept: false, Error: fmt.Sprintf("redemption failed: %v", err)}
 		}
-		seconds := tokenData.Amount * rateSecPerSat
+		seconds := int(int64(tokenData.Amount) * auth.RateSecPerSat())
 		thash := cashu.TokenHash(token)
 		log.Printf("[tollgate-fcd] Cashu accepted: amount=%d %s, duration=%ds, mint=%s, hash=%s",
 			tokenData.Amount, tokenData.Unit, seconds, tokenData.Mint, thash[:16])

@@ -376,10 +376,10 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=/opt/tollgate-auth/tollgate-auth-ssh
+ExecStart=/opt/cashu-tollgate/tollgate-auth-ssh
 Restart=on-failure
 RestartSec=5
-WorkingDirectory=/opt/tollgate-auth
+WorkingDirectory=/opt/cashu-tollgate
 
 [Install]
 WantedBy=multi-user.target
@@ -501,17 +501,30 @@ For GitHub Pages: push to `main` and enable Pages in repo settings. The faucet w
 | Constant | Default | Description |
 |---|---|---|
 | `Port` | `2222` | SSH listener port |
-| `RateSecPerSat` | `60` | Seconds of shell time per sat (1 sat = 1 min) |
-| `BaseDir` | `/opt/tollgate-auth` | Directory for logs and spent hashes |
+| `BaseDir` | `/opt/cashu-tollgate` | Directory for logs and spent hashes |
+
+### Pricing (shared by every binary)
+
+The seconds-per-sat rate is a **price** and lives in exactly one place,
+`internal/auth/rate.go`. Every binary (ssh, radius, fcd) reads it from there, and
+it is overridable at runtime so an operator can change a price on a container
+without a rebuild:
+
+| Setting | Default | Env override | Description |
+|---|---|---|---|
+| `RateSecPerSat` | `60` | `TOLLGATE_RATE_SEC_PER_SAT` | Seconds of access per sat (1 sat = 1 min) |
+| `LNURLWDefaultSec` | `600` | `TOLLGATE_LNURLW_DEFAULT_SEC` | Provisional window for an LNURLw code (10 min) |
+
+A zero, negative or unparseable override falls back to the default rather than
+granting a zero-length session.
 
 ### tollgate-auth-radius (`cmd/tollgate-auth-radius/main.go`)
 
 | Constant | Default | Description |
 |---|---|---|
-| `RateSecPerSat` | `60` | Seconds of access per sat (1 sat = 1 min) |
-| `LNURLWDefaultSec` | `3600` | Default session for lnurlw (1 hour) |
 | `MaxInputLen` | `8192` | Maximum input length for username/password |
-| `BaseDir` | `/opt/tollgate-auth` | Directory for logs, sessions, spent hashes |
+| `BaseDir` | `/opt/cashu-tollgate` | Directory for logs, sessions, spent hashes |
+| `testMintPattern` | `(?i)test` | Regex for allowed mints (test mints only) |
 | `testMintPattern` | `(?i)test` | Regex for allowed mints (test mints only) |
 
 ## Wallet Management
@@ -762,7 +775,7 @@ See `config/freeradius/sites-available/inner-tunnel` for the full annotated conf
 
 ### RADIUS-specific
 
-6. **Session:** JSON file per MAC in `/opt/tollgate-auth/radius-sessions/`
+6. **Session:** JSON file per MAC in `/opt/cashu-tollgate/radius-sessions/`
 7. **Split token detection**: If password starts with `cashuB` but is NOT a complete token (too short), and username is base64url-only, concatenate password+username to reassemble the full 378-byte token
 8. **Reconnection:** Same MAC + active session → accept without payment, Session-Timeout set to remaining time (min 1 second)
 9. **Reply-Message:** Binary prints `Reply-Message = "..."` to stdout, FreeRADIUS parses it into Access-Accept

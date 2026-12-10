@@ -27,8 +27,7 @@ const (
 	BaseDir          = "/opt/cashu-tollgate"
 	WalletDir        = "/var/lib/cashu-wallet"
 	TokensLogFile    = BaseDir + "/radius-tokens.log"
-	RateSecPerSat    = 10
-	LNURLWDefaultSec = 600 // 10 minutes default for lnurlw (until we claim and know the amount)
+	LNURLWDefaultSec = 600 // see internal/auth: one source of truth for the LNURLw window
 )
 
 // macPattern validates Calling-Station-Id: hex digits, colons, dashes, or empty.
