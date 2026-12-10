@@ -509,3 +509,38 @@ func TestSanitizeMAC(t *testing.T) {
 		})
 	}
 }
+
+// A 378-byte DLEQ token is split 200/178 across password and username. The tail
+// is base64url, which — unlike plain base64 — omits '=' padding *by convention*,
+// but cdk-cli emits standard base64 with padding, so the tail routinely ends in
+// '=' or '=='.
+//
+// IsBase64url used the pattern ^[A-Za-z0-9_-]+$, which rejects '='. That means
+// the split was only reassembled when the tail happened to have no padding: the
+// existing fixture (testtoken.V4TokenDLEQSplit) ends in "o7TF", so the test
+// passed by luck while real tokens ending in '=' were rejected as
+// "no valid payment credential found".
+//
+// Observed against a live FreeRADIUS + cdk-mintd: the tail was "...qGW2vsg=" and
+// the split detection failed.
+func TestSplitTokenAcceptsBase64PaddingInTail(t *testing.T) {
+	head := "cashuB" + strings.Repeat("A", TokenSplitLen-6) // exactly TokenSplitLen, starts cashuB
+	for _, tail := range []string{
+		strings.Repeat("B", 176) + "==", // padded tail, the common real case
+		strings.Repeat("B", 177) + "=",  // single pad
+		strings.Repeat("B", 178),        // no pad, the lucky fixture case
+	} {
+		cred, ok := ExtractPayment(tail, head, "")
+		if !ok {
+			t.Fatalf("split token with tail %q (len %d) not recognised; "+
+				"a real token ending in '=' is rejected as 'no valid payment credential found'",
+				tail[len(tail)-3:], len(tail))
+		}
+		if cred.Value != head+tail {
+			t.Fatalf("reassembled %q, want head+tail", cred.Value[len(cred.Value)-6:])
+		}
+		if cred.Source != "split-password+username" {
+			t.Fatalf("Source = %q, want split-password+username", cred.Source)
+		}
+	}
+}
