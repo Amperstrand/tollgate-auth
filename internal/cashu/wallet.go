@@ -26,14 +26,25 @@ func RedeemToken(tokenStr string, walletDir string) error {
 		return fmt.Errorf("invalid token prefix")
 	}
 
-	cmd := exec.Command(
-		"/usr/local/bin/cdk-cli",
-		"--work-dir", walletDir,
-		"receive",
-		"--allow-untrusted",
-		tokenStr,
-	)
-	out, _ := cmd.CombinedOutput()
+	// Hold the wallet's exclusive lock across the cdk-cli call. Two services in
+	// the compose stack share this wallet volume, and two concurrent receives
+	// would have one binary writing a database the other is mid-transaction on.
+	// A lock failure is a real failure: proceeding unlocked defeats the point.
+	var out []byte
+	if lerr := RedeemLocked(walletDir, func() error {
+		cmd := exec.Command(
+			"/usr/local/bin/cdk-cli",
+			"--work-dir", walletDir,
+			"receive",
+			"--allow-untrusted",
+			tokenStr,
+		)
+		var e error
+		out, _ = cmd.CombinedOutput()
+		return e
+	}); lerr != nil && out == nil {
+		return fmt.Errorf("wallet receive lock: %w", lerr)
+	}
 	output := string(out)
 
 	for _, line := range strings.Split(output, "\n") {

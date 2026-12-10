@@ -107,6 +107,16 @@ COPY --from=build /out/tollgate-auth-radius /usr/local/bin/tollgate-auth-radius
 COPY scripts/tollgate-auth-radius-delegated-wrapper.sh /usr/local/libexec/tollgate-auth-radius-delegated
 ```
 
+### 4a. Single-writer wallet rule (fund safety)
+
+The `tollgate-wallet` volume is mounted read-write into **both** `tollgate-daemon` and `tollgate-auth-ocpi`, but **only one process may own a cdk-cli wallet database at a time**. Concurrent `cdk-cli receive` from two containers is a lock/race hazard whose failure mode is lost funds, not a clean error.
+
+This is currently safe **only by accident**: OCPI defaults to verify-only (`TOLLGATE_OCPI_REDEEM != true`) and therefore never invokes cdk-cli. Setting `TOLLGATE_OCPI_REDEEM=true` while the daemon also redeems would enable two concurrent writers.
+
+Before enabling OCPI redemption, do one of:
+- give OCPI its own wallet volume (separate wallet, separate funds), or
+- run OCPI redemption only on a host where the daemon's redemption path is stopped.
+
 ### 4. cdk-cli is bundled in daemon + OCPI, not run as sidecar
 
 `cdk-cli` is a Rust binary (no Go bindings). The daemon and OCPI shell out to it via `exec.Command`. We considered a sidecar "wallet service" container exposing cdk-cli over HTTP, but that adds a network hop and another failure mode for marginal isolation benefit.
