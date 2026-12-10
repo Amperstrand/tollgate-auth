@@ -547,7 +547,7 @@ The CI runs on every push to `main`. All tests are strict — a single failure s
 **E2E tests (against live server):**
 
 1. Fresh `lnurlw` → Accept + Reply-Message
-2. Same code again → Reject (replay protection)
+2. Same code again → Reject (replay protection, enforced by the mint's NUT-07 `checkstate` — there is no local replay guard)
 3. Same MAC, different code → Accept (session reconnection)
 4. `lnurlw` in password field → Accept
 5. Uppercase `LNURLW` → Accept
@@ -577,7 +577,7 @@ Two audit windows have been completed. The full consolidated report is at [docs/
 
 | Finding | Severity | Status |
 |---------|----------|--------|
-| Token replay race condition (non-atomic check+mark) | HIGH | **Fixed** — `CheckAndMark()` with `flock(LOCK_EX)` |
+| Token replay (double-spend of one token) | HIGH | **Mitigated at the mint** — NUT-07 `checkstate` is the authority; a spent token is refused there. The local `CheckAndMark()`/`flock` guard was **removed** in `03e8c43`; do not assume a local replay guard exists. |
 | Command injection surface (loose input validation) | HIGH | **Fixed** — strict allowlist validators (`isValidCashuToken`, `isValidLNURLw`) |
 | SSRF via attacker-controlled mint URL | HIGH | **Fixed** — `isSafeMintURL()` blocks private/local IPs |
 | Legacy `users` file `Exec-Program-Wait` shell injection | HIGH | **Fixed** — removed, replaced with reject-all fallback |
@@ -830,7 +830,7 @@ The core concept is validated — Cashu tokens work as RADIUS credentials. Secur
 
 **Resolved in security audit Window 1** (2025-06-12):
 - ~~BlastRADIUS mitigations disabled~~ — **NOT vulnerable** (EAP-TTLS forces Message-Authenticator)
-- ~~Token replay race condition~~ — **FIXED** (`CheckAndMark()` with flock)
+- ~~Token replay race condition~~ — **FIXED** (`CheckAndMark()` with flock), **since removed** in `03e8c43`: replay is now caught by the mint's NUT-07 `checkstate`, not by a local guard
 - ~~Command injection surface~~ — **FIXED** (strict allowlist validators, execve confirmed safe)
 - ~~SSRF via mint URL~~ — **FIXED** (`isSafeMintURL()` blocks private IPs)
 - ~~Legacy users file shell injection~~ — **FIXED** (removed Exec-Program-Wait)
